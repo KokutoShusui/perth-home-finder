@@ -1,0 +1,27 @@
+{
+  "_note": "New or rebuilt train stations and other committed projects. Add rows as projects are announced. Coordinates are looked up from OpenStreetMap by station name when lat/lon are missing.",
+  "projects": [
+    {"name": "Redcliffe", "kind": "station", "project": "Airport line", "status": "opened", "date": "2022-10"},
+    {"name": "Airport Central", "kind": "station", "project": "Airport line", "status": "opened", "date": "2022-10"},
+    {"name": "High Wycombe", "kind": "station", "project": "Airport line", "status": "opened", "date": "2022-10"},
+    {"name": "Alkimos", "kind": "station", "project": "Yanchep Rail Extension", "status": "opened", "date": "2024-07"},
+    {"name": "Eglinton", "kind": "station", "project": "Yanchep Rail Extension", "status": "opened", "date": "2024-07"},
+    {"name": "Yanchep", "kind": "station", "project": "Yanchep Rail Extension", "status": "opened", "date": "2024-07"},
+    {"name": "Morley", "kind": "station", "project": "Ellenbrook line", "status": "opened", "date": "2024-12"},
+    {"name": "Noranda", "kind": "station", "project": "Ellenbrook line", "status": "opened", "date": "2024-12"},
+    {"name": "Malaga", "kind": "station", "project": "Ellenbrook line", "status": "opened", "date": "2024-12"},
+    {"name": "Whiteman Park", "kind": "station", "project": "Ellenbrook line", "status": "opened", "date": "2024-12"},
+    {"name": "Ellenbrook", "kind": "station", "project": "Ellenbrook line", "status": "opened", "date": "2024-12"},
+    {"name": "Bayswater", "kind": "station", "project": "Bayswater Station upgrade", "status": "opened", "date": "2024"},
+    {"name": "Nicholson Road", "kind": "station", "project": "Thornlie-Cockburn Link", "status": "opened", "date": "2025-06"},
+    {"name": "Ranford Road", "kind": "station", "project": "Thornlie-Cockburn Link", "status": "opened", "date": "2025-06"},
+    {"name": "Carlisle", "kind": "station", "project": "Victoria Park-Canning level crossing removal", "status": "opened", "date": "2025-10"},
+    {"name": "Oats Street", "kind": "station", "project": "Victoria Park-Canning level crossing removal", "status": "opened", "date": "2025-10"},
+    {"name": "Queens Park", "kind": "station", "project": "Victoria Park-Canning level crossing removal", "status": "opened", "date": "2025-10"},
+    {"name": "Cannington", "kind": "station", "project": "Victoria Park-Canning level crossing removal", "status": "opened", "date": "2025-10"},
+    {"name": "Armadale", "kind": "station", "project": "Byford Rail Extension", "status": "opened", "date": "2025-10"},
+    {"name": "Byford", "kind": "station", "project": "Byford Rail Extension", "status": "opened", "date": "2025-10"},
+    {"name": "Midland", "kind": "station", "project": "New Midland Station", "status": "opened", "date": "2026-02"},
+    {"name": "Karnup", "kind": "station", "project": "Karnup Station (proposed)", "status": "planned", "date": "", "lat": -32.4380, "lon": 115.7740}
+  ]
+}

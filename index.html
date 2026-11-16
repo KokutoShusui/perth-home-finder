@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Perth Home Finder</title>
+<meta name="description" content="Find the Perth suburb that fits your life: schools, commute, parks, quiet streets, safety, prices and future growth, weighted your way.">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f6b3a'/%3E%3Cpath d='M8 17l8-7 8 7v8h-5v-5h-6v5H8z' fill='white'/%3E%3C/svg%3E">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand"><span class="logo" aria-hidden="true"></span><span class="brand-name">Perth Home Finder</span></div>
+    <form id="search" autocomplete="off" role="search">
+      <input id="search-input" type="search" placeholder="Search an address or suburb" aria-label="Search an address or suburb">
+      <div id="search-results" role="listbox" hidden></div>
+    </form>
+    <button id="btn-settings" class="icon-btn" aria-label="Your priorities">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+      <span class="btn-label">Priorities</span>
+    </button>
+  </header>
+
+  <aside id="settings" class="panel" aria-label="Your priorities">
+    <div class="panel-head">
+      <h2>Your priorities</h2>
+      <button class="icon-btn close-settings" aria-label="Close">✕</button>
+    </div>
+    <div class="panel-body" id="settings-body"></div>
+  </aside>
+
+  <main id="map-wrap">
+    <div id="map" aria-label="Map of Perth suburbs coloured by how well they match your priorities"></div>
+    <div id="map-controls">
+      <div class="seg" role="group" aria-label="Map style" id="basemap-seg"></div>
+      <div class="chips" id="layer-chips"></div>
+    </div>
+    <div id="legend"></div>
+  </main>
+
+  <section id="results" class="panel sheet" aria-label="Results">
+    <div class="sheet-handle" aria-hidden="true"><span></span></div>
+    <div class="panel-body" id="results-body"></div>
+  </section>
+
+  <div id="loading"><div class="spinner"></div><p>Loading Perth suburbs…</p></div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="app.js"></script>
+</body>
+</html>
