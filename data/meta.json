@@ -16,6 +16,16 @@
    "ok": true,
    "as_of": "2021 Census"
   },
+  "erp": {
+   "label": "ABS estimated resident population by area and age (yearly)",
+   "ok": true,
+   "as_of": "June 2025"
+  },
+  "approvals": {
+   "label": "ABS building approvals by area (monthly)",
+   "ok": true,
+   "as_of": "2021-07 to 2026-10"
+  },
   "osm_places": {
    "label": "OpenStreetMap shops, services, parks and stations",
    "ok": true,
@@ -72,6 +82,11 @@
    "label": "ABS postcode areas",
    "ok": true,
    "as_of": "2026-12-12"
+  },
+  "ato_income": {
+   "label": "ATO median taxable income by postcode",
+   "ok": false,
+   "error": "sequence item 0: expected str instance, float found"
   },
   "prices": {
    "label": "House prices: Domain suburb sales statistics",
