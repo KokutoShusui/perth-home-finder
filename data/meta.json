@@ -11,6 +11,11 @@
    "ok": true,
    "as_of": "2021"
   },
+  "mb_counts": {
+   "label": "ABS Census 2021 dwellings per mesh block",
+   "ok": false,
+   "error": "Reindexing only valid with uniquely valued Index objects"
+  },
   "osm_places": {
    "label": "OpenStreetMap shops, services, parks and stations",
    "ok": true,
@@ -24,7 +29,7 @@
   "schools": {
    "label": "ACARA school profile and locations (ICSEA, enrolments)",
    "ok": true,
-   "as_of": "2020"
+   "as_of": "2026"
   },
   "airport_noise": {
    "label": "Perth Airport noise contours, ANEF 20+ (SPP 5.1)",
@@ -33,8 +38,9 @@
   },
   "bushfire": {
    "label": "Bush Fire Prone Areas (DFES / OBRM)",
-   "ok": false,
-   "error": "no layer matching Bush Fire Prone Areas (\\d{4}) in Bush_Fire_Prone_Areas"
+   "ok": true,
+   "as_of": "2026-12-12",
+   "layer": "Bushfire Prone Areas (OBRM-026)"
   },
   "flood": {
    "label": "Floodplain mapping (DWER)",
