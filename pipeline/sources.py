@@ -76,14 +76,19 @@ def mb_counts():
     sheets = pd.read_excel(download(url), sheet_name=None, header=None)
     frames = []
     for sh in sheets.values():
-        hdr = next((i for i in range(min(15, len(sh))) if sh.iloc[i].astype(str).str.contains("MB_CODE", case=False).any()), None)
+        hdr = next((i for i in range(min(20, len(sh)))
+                    if sh.iloc[i].astype(str).str.contains(r"mb.?code|mesh.?block.?code", case=False, regex=True).any()), None)
         if hdr is None:
             continue
         df = sh.iloc[hdr + 1:].copy()
         df.columns = [str(c).strip() for c in sh.iloc[hdr]]
         frames.append(df)
+    if not frames:
+        first = next(iter(sheets.values()))
+        print("  mesh block sheets:", list(sheets)[:15], "first rows:", first.head(10).values.tolist())
+        raise RuntimeError("mesh block count header not found")
     df = pd.concat(frames, ignore_index=True)
-    code = next(c for c in df.columns if "mb_code" in c.lower())
+    code = next(c for c in df.columns if re.search(r"mb.?code|mesh.?block.?code", c, re.I))
     dw = next(c for c in df.columns if "dwelling" in c.lower())
     pp = next(c for c in df.columns if "person" in c.lower())
     out = pd.DataFrame({"mb_code": pd.to_numeric(df[code], errors="coerce"),
@@ -376,19 +381,38 @@ def bushfire():
 
 
 def flood():
+    """Find a 1-in-100 year floodplain layer anywhere in the SLIP public services."""
     svc = get(C.SLIP, params={"f": "json"}).json().get("services", [])
-    print("  SLIP services:", [s["name"].split("/")[-1] for s in svc])
+    found = []
     for s in svc:
+        if s.get("type") != "MapServer":
+            continue
         nm = s["name"].split("/")[-1]
-        if not re.search(r"water|flood|hydro|dwer|environment", nm, re.I):
+        if nm.endswith(("_WFS", "_FS")):
             continue
         try:
-            url, lname = _latest_layer(nm, r"flood(?:plain| ?way| ?fringe| ?area|.*1 ?in ?100|.*1% ?AEP).*?()",
-                                       skip="contour|height|line|point")
-        except Exception:  # noqa: BLE001
+            info = get(f"{C.SLIP}/{nm}/MapServer", params={"f": "json"}, tries=2, timeout=60).json()
+        except Exception as e:  # noqa: BLE001
+            print("  skip", nm, e)
             continue
-        g = arcgis_query(url, bbox=C.BBOX, out_fields="objectid", max_offset=0.0001, page=1000)
+        for lyr in info.get("layers", []):
+            if re.search(r"flood", lyr["name"], re.I) and not lyr.get("subLayerIds"):
+                found.append((nm, lyr["id"], lyr["name"]))
+    print("  flood layers found:", found)
+
+    def rank(f):
+        n = f[2].lower()
+        return (("floodplain" in n) + ("development control" in n) + ("100" in n or "1%" in n)
+                - 3 * bool(re.search(r"contour|height|line|point|level|historic", n)))
+    found.sort(key=rank, reverse=True)
+    for nm, lid, lname in found:
+        if rank((nm, lid, lname)) <= 0:
+            break
+        g = arcgis_query(f"{C.SLIP}/{nm}/MapServer/{lid}", bbox=C.BBOX, out_fields="objectid",
+                         max_offset=0.0001, page=1000)
+        g = g[g.geometry.notna() & g.geometry.geom_type.isin(["Polygon", "MultiPolygon"])]
         if len(g):
+            print(f"  using {nm} layer {lid}: {lname}")
             g.attrs["layer"] = lname
             return g[["geometry"]]
     raise RuntimeError("floodplain layer not found")
