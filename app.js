@@ -300,6 +300,7 @@
       ['Domain', `https://www.domain.com.au/sale/${slug}-wa-${pc}/house/?price=0-${budget}&ssubs=0`],
       ['realestate.com.au', `https://www.realestate.com.au/buy/property-house-in-${encodeURIComponent(p.name.toLowerCase()).replace(/%20/g, '+')},+wa+${pc}/list-1`],
       ['REIWA', `https://reiwa.com.au/for-sale/${slug}/houses/?minbeds=${beds}`],
+      ['REIWA median prices', `https://reiwa.com.au/suburb/${slug}/`],
     ];
   }
 
