@@ -10,12 +10,12 @@
   // ------------------------------------------------------------------ factor model
   const CATS = [
     { id: 'schools', label: 'Schools', note: 'Nearby public, Catholic and independent schools and their ICSEA (socio-educational advantage). Public intake zones and NAPLAN/ATAR arrive in a later stage.' },
-    { id: 'future', label: 'Future growth', note: 'New and planned train stations near homes, plus 10-year price growth when price data is connected.' },
+    { id: 'future', label: 'Future growth', note: 'New and planned train stations near homes, local income growth (ATO), population growth since 2021 (ABS), and 10-year price growth when price data is connected.' },
     { id: 'commute', label: 'Commute', note: 'The longer of your workplace drives, estimated for peak hour.' },
     { id: 'family', label: 'Young family', note: 'Childcare, playgrounds, parks, pools and sport, and how many children live there.' },
     { id: 'lifestyle', label: 'Liveability', note: 'Beach, river, parks, shops, GPs, cafés, train stations and libraries.' },
     { id: 'quiet', label: 'Quiet streets', note: 'Share of homes away from freeways, main roads, rail lines, shopping centres, industry and nightlife.' },
-    { id: 'community', label: 'Community', note: 'Socio-economic advantage and home ownership. Suburb crime rates are not yet included.' },
+    { id: 'community', label: 'Community', note: 'Local incomes (ATO 2023–24), socio-economic advantage and home ownership. WA Police no longer publish suburb-level crime in bulk, so crime is not scored.' },
     { id: 'climate', label: 'Climate resilience', note: 'Sea-breeze proximity, green space, bushfire-prone and flood-prone land.' },
     { id: 'block', label: 'Block size', note: 'Estimated typical block for a house and how much of the suburb is separate houses.' },
   ];
@@ -48,6 +48,8 @@
     ['new_station_share', 'future', 'Homes within 2.5 km of a new or planned station', 1, 'pct', 1, 'infrastructure'],
     ['dist_new_station_m', 'future', 'Nearest new or planned station', -1, 'dist', 1, 'infrastructure'],
     ['growth_10y_pa', 'future', 'House price growth, last 10 years', 1, 'pctpa', 1.5, 'prices'],
+    ['income_growth_pa', 'future', 'Local income growth, last 5 years', 1, 'pctpa', 1, 'ato_income'],
+    ['pop_growth_pa', 'future', 'Population growth since 2021', 1, 'pctpa', 0.6, 'erp'],
 
     ['commute_worst', 'commute', 'Longer of your commutes (peak estimate)', -1, 'min', 1, 'drive_times'],
 
@@ -57,7 +59,8 @@
     ['dist_park_m', 'family', 'Nearest park or reserve', -1, 'dist', 1, 'mesh_blocks'],
     ['dist_pool_m', 'family', 'Nearest public pool', -1, 'dist', 0.6, 'osm_places'],
     ['dist_sport_m', 'family', 'Nearest sports or leisure centre', -1, 'dist', 0.6, 'osm_places'],
-    ['kids_share', 'family', 'Residents aged 0–14', 1, 'pct', 0.6, 'census'],
+    ['kids_share_now', 'family', 'Residents aged 0–14', 1, 'pct', 0.6, 'erp'],
+    ['kids_share', 'family', 'Residents aged 0–14 (2021)', 1, 'pct', 0.6, 'census', null, 'kids_share_now'],
 
     ['dist_beach_m', 'lifestyle', 'Nearest ocean beach', -1, 'dist', 1, 'osm_roads_rail'],
     ['dist_river_m', 'lifestyle', 'Nearest river foreshore', -1, 'dist', 0.6, 'osm_roads_rail'],
@@ -75,9 +78,11 @@
     ['share_near_freeway', 'quiet', 'Homes within 150 m of a freeway or highway', -1, 'pct', 1, 'osm_roads_rail'],
     ['share_near_main_road', 'quiet', 'Homes within 60 m of a main road', -1, 'pct', 0.7, 'osm_roads_rail'],
     ['share_near_rail', 'quiet', 'Homes within 100 m of a rail line', -1, 'pct', 0.7, 'osm_roads_rail'],
+    ['infill_rate', 'quiet', 'Apartments and townhouses approved since mid-2021, per 100 homes', -1, 'dec', 0.6, 'approvals'],
 
-    ['irsad_score', 'community', 'Socio-economic advantage (SEIFA IRSAD)', 1, 'num', 1, 'seifa'],
-    ['owner_share', 'community', 'Homes owned or being bought', 1, 'pct', 0.6, 'census'],
+    ['median_taxable_income', 'community', 'Median taxable income (postcode)', 1, 'money', 1, 'ato_income'],
+    ['irsad_score', 'community', 'Socio-economic advantage (SEIFA IRSAD)', 1, 'num', 0.6, 'seifa'],
+    ['owner_share', 'community', 'Homes owned or being bought', 1, 'pct', 0.4, 'census'],
     ['crime_rate', 'community', 'Recorded crime per 1,000 residents', -1, 'dec', 1.5, 'crime'],
 
     ['dist_coast_m', 'climate', 'Distance to the coast (sea breeze)', -1, 'dist', 1, 'osm_roads_rail'],
@@ -87,7 +92,7 @@
 
     ['est_block_m2', 'block', 'Estimated typical block (land per home)', 1, 'm2', 1.5, 'mb_counts'],
     ['house_share', 'block', 'Separate houses (share of homes)', 1, 'pct', 1, 'census'],
-  ].map(([id, cat, label, dir, fmt, w, src, sector]) => ({ id, cat, label, dir, fmt, w, src, sector }));
+  ].map(([id, cat, label, dir, fmt, w, src, sector, supersededBy]) => ({ id, cat, label, dir, fmt, w, src, sector, supersededBy }));
 
   const PRESETS = {
     young_family: { label: 'Young family', w: { schools: 20, future: 15, commute: 15, family: 12, lifestyle: 13, quiet: 10, community: 5, climate: 5, block: 5 } },
@@ -104,8 +109,8 @@
       test: (p) => (p.share_near_freeway ?? 0) + (p.share_near_rail ?? 0) > 0.35, why: (p) => `${F.pct((p.share_near_freeway ?? 0) + (p.share_near_rail ?? 0))} of homes beside a freeway or rail line` },
     { id: 'hazards', label: 'Bushfire or flood risk', hint: 'Remove suburbs where over half the homes are bushfire-prone or over 20% are in a mapped floodplain.',
       test: (p) => (p.share_bushfire ?? 0) > 0.5 || (p.share_flood ?? 0) > 0.2, why: (p) => (p.share_bushfire ?? 0) > 0.5 ? `${F.pct(p.share_bushfire)} of homes bushfire-prone` : `${F.pct(p.share_flood)} of homes in a floodplain` },
-    { id: 'infill', label: 'Heavy infill and apartments', hint: 'Remove suburbs where flats and apartments are over 25% of homes (2021 Census).',
-      test: (p) => p.flat_share != null && p.flat_share > 0.25, why: (p) => `${F.pct(p.flat_share)} of homes are flats or apartments` },
+    { id: 'infill', label: 'Heavy infill and apartments', hint: 'Remove suburbs where flats and apartments are over 25% of homes (2021 Census, rolled forward with apartments and townhouses approved since).',
+      test: (p) => (p.flat_share_now ?? p.flat_share) != null && (p.flat_share_now ?? p.flat_share) > 0.25, why: (p) => `About ${F.pct(p.flat_share_now ?? p.flat_share)} of homes are flats or apartments` },
     { id: 'budget', label: 'Over my budget', hint: 'Remove suburbs whose median house price is above your maximum. Needs price data.',
       test: (p, prof) => p.median_house_price != null && p.median_house_price > prof.budgetMax, why: (p) => `Median house ${F.money(p.median_house_price)}` },
     { id: 'minBlock', label: 'Small blocks', hint: 'Remove suburbs whose estimated typical house block is under your minimum.',
@@ -159,7 +164,8 @@
 
   function activeMetrics() {
     const sec = S.profile.sectors;
-    return METRICS.filter((m) => (!m.sector || sec[m.sector]) && S.feats.some((f) => f.properties[m.id] != null));
+    const has = (id) => S.feats.some((f) => f.properties[id] != null);
+    return METRICS.filter((m) => (!m.sector || sec[m.sector]) && has(m.id) && !(m.supersededBy && has(m.supersededBy)));
   }
 
   function commuteTimes(p) {
@@ -703,6 +709,8 @@
       [F.m2(p.est_block_m2), 'Estimated typical block'],
       ...c.map((x, i) => [`${Math.round(x.peak)} min`, `Drive to W${i + 1} at peak (${Math.round(x.offpeak)} min off-peak)`]),
       [F.dist(p.dist_station_m), 'Nearest train station'],
+      ...(p.pop_growth_pa != null ? [[F.pctpa(p.pop_growth_pa), 'Population growth since 2021']] : []),
+      ...(p.median_taxable_income != null ? [[F.money(p.median_taxable_income), `Median taxable income (${S.meta.sources.ato_income?.as_of || 'ATO'})`]] : []),
       [F.pct(p.quiet_share), 'Homes in quiet spots'],
       [p.icsea_public_primary != null ? F.num(p.icsea_public_primary) : '—', 'Nearest public primary ICSEA'],
     ];
@@ -716,7 +724,7 @@
       <h3>Score by factor</h3>
       ${CATS.map((cat) => {
         const v = r.cats[cat.id], w = prof.weights[cat.id] || 0;
-        const ms = METRICS.filter((m) => m.cat === cat.id && (!m.sector || prof.sectors[m.sector]));
+        const ms = METRICS.filter((m) => m.cat === cat.id && (!m.sector || prof.sectors[m.sector]) && !(m.supersededBy && p[m.supersededBy] != null));
         const rows = ms.map((m) => {
           const s = r.mres[`${cat.id}:${m.id}`];
           const src = S.meta.sources[m.src];
@@ -756,6 +764,7 @@
       ${src.prices ? '' : '<li><span class="no">○</span> House prices · not connected</li>'}
       ${S.listings ? `<li><span class="ok">●</span> Homes for sale: Domain · ${S.listings.count} listings · updated ${esc(when(S.listings.generated))}</li>` : '<li><span class="no">○</span> Homes for sale (Domain) · not connected</li>'}
       <li><span class="no">○</span> Suburb crime rates (WA Police) · not yet included</li></ul>
+      <p class="hint" style="margin-top:8px">The 2026 Census results are due from June 2027. Until then, Census figures (home types, ownership, SEIFA) are from 2021, and newer ABS population estimates, building approvals and ATO incomes are blended in where they exist. Each measure shows its data year.</p>
       <h3 style="margin-top:16px">How scores work</h3>
       <p class="hint">Each measure is compared across all ${S.feats.length} Perth metro suburbs and turned into a 0–100 score: 80 means better than 80% of suburbs. Measures are averaged into factors, and factors are combined using your weights. Dealbreakers remove suburbs before ranking. Map colours show rank groups: top 10%, next 15%, and so on.</p>
       <p class="hint" style="margin-top:8px">Distances are measured from every residential mesh block (small groups of homes, ABS 2021) and averaged, so large suburbs aren't judged by their centre point. Block sizes are estimated from residential land and the number of houses (2021 Census) and are approximate.</p>

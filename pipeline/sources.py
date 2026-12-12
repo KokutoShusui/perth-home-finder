@@ -58,11 +58,12 @@ def mesh_blocks():
     cat = next((f for f in fields if "cat" in f.lower() and "name" in f.lower()), None) \
         or next((f for f in fields if "cat" in f.lower()), None)
     code = next(f for f in fields if f.lower().startswith("mb_code"))
-    print("  MB category field:", cat)
+    sa2 = next((f for f in fields if f.lower().startswith("sa2_code")), None)
+    print("  MB category field:", cat, "SA2 field:", sa2)
     where = f"state_code_2021='5' AND {cat} IN ('Residential','Parkland','Industrial')"
-    mb = arcgis_query(url, where=where, out_fields=f"{code},{cat}", bbox=C.BBOX,
+    mb = arcgis_query(url, where=where, out_fields=",".join(x for x in (code, cat, sa2) if x), bbox=C.BBOX,
                       max_offset=0.00003, page=1000)
-    return mb.rename(columns={code: "mb_code", cat: "category"})
+    return mb.rename(columns={code: "mb_code", cat: "category", sa2: "sa2"} if sa2 else {code: "mb_code", cat: "category"})
 
 
 def mb_counts():

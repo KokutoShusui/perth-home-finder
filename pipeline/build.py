@@ -17,6 +17,7 @@ import pandas as pd
 
 import compute as K
 import config as C
+import fresh as FR
 import sources as SRC
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -98,6 +99,27 @@ def main():
     sal["rep_lat"] = sal["sal_code"].map(dict(zip(reps.keys(), rp.y)))
 
     specs = {}
+    # --- newer-than-Census data by SA2 (population, ages, building approvals)
+    if "sa2" in homes.res:
+        sa2 = homes.res["sa2"].astype(str).str.replace(r"\.0$", "", regex=True)
+        erp = step("erp", FR.erp_sa2, label="ABS estimated resident population by area and age (yearly)",
+                   cache_dir=cd)
+        if erp is not None:
+            META["sources"]["erp"]["as_of"] = f"June {erp.attrs.get('year', '')}"
+            e = erp.set_index("sa2")
+            homes.metrics["pop_growth"] = sa2.map(e["pop_growth_pa"]).to_numpy(float)
+            homes.metrics["kids_now"] = sa2.map(e["kids_share_now"]).to_numpy(float)
+            specs["pop_growth_pa"] = ("pop_growth", "mean")
+            specs["kids_share_now"] = ("kids_now", "mean")
+        ba = step("approvals", FR.approvals_sa2, label="ABS building approvals by area (monthly)", cache_dir=cd)
+        if ba is not None and "dwellings" in homes.res:
+            META["sources"]["approvals"]["as_of"] = ba.attrs.get("period", "")
+            dw = homes.res.assign(sa2=sa2).groupby("sa2")["dwellings"].sum()
+            b = ba.set_index("sa2")
+            homes.metrics["appr_rate"] = (sa2.map(b["appr_total"]) / sa2.map(dw) * 100).to_numpy(float)
+            homes.metrics["infill_rate"] = (sa2.map(b["appr_other"]) / sa2.map(dw) * 100).to_numpy(float)
+            specs["new_homes_rate"] = ("appr_rate", "mean")
+            specs["infill_rate"] = ("infill_rate", "mean")
     if "lot" in homes.metrics:
         specs["est_block_m2"] = ("lot", "median")
 
@@ -265,6 +287,10 @@ def main():
             sal["est_block_m2"] = sal["est_block_m2"].fillna(est).clip(upper=5000)
         else:
             sal["est_block_m2"] = est.clip(upper=5000)
+    if cen is not None and "infill_rate" in sal:
+        # 2021 share of flats, rolled forward with apartments and townhouses approved since
+        sal["flat_share_now"] = ((sal["flat_share"] + sal["infill_rate"].fillna(0) / 100)
+                                 / (1 + sal["new_homes_rate"].fillna(0) / 100)).clip(0, 1)
     se = step("seifa", SRC.seifa, label="ABS SEIFA 2021 advantage index (IRSAD)", as_of="2021", cache_dir=cd)
     if se is not None:
         sal = sal.merge(se, on="sal_code", how="left")
@@ -286,6 +312,10 @@ def main():
         j = gpd.sjoin(rp, poa, predicate="within").drop_duplicates("sal_code")
         sal["postcode"] = sal["sal_code"].map(j.set_index("sal_code")["postcode"])
     if "postcode" in sal:
+        inc = step("ato_income", FR.ato_income, label="ATO median taxable income by postcode", cache_dir=cd)
+        if inc is not None:
+            META["sources"]["ato_income"]["as_of"] = inc.attrs.get("year", "")
+            sal = sal.merge(inc, on="postcode", how="left")
         pr = step("prices", SRC.domain_prices, sal[["sal_code", "name", "postcode"]],
                   label="House prices: Domain suburb sales statistics", cache_dir=None)
         if pr is not None:
