@@ -80,20 +80,18 @@ def mb_counts():
                     if sh.iloc[i].astype(str).str.contains(r"mb.?code|mesh.?block.?code", case=False, regex=True).any()), None)
         if hdr is None:
             continue
-        df = sh.iloc[hdr + 1:].copy()
-        df.columns = [str(c).strip() for c in sh.iloc[hdr]]
-        frames.append(df)
+        names = [str(c).strip() for c in sh.iloc[hdr]]
+        col = lambda pat: next((j for j, n in enumerate(names) if re.search(pat, n, re.I)), None)  # noqa: E731
+        ci, di, pi = col(r"mb.?code|mesh.?block.?code"), col(r"dwelling"), col(r"person")
+        if None in (ci, di, pi):
+            continue
+        body = sh.iloc[hdr + 1:]
+        frames.append(pd.DataFrame({"mb_code": pd.to_numeric(body.iloc[:, ci], errors="coerce"),
+                                    "dwellings": pd.to_numeric(body.iloc[:, di], errors="coerce"),
+                                    "persons": pd.to_numeric(body.iloc[:, pi], errors="coerce")}))
     if not frames:
-        first = next(iter(sheets.values()))
-        print("  mesh block sheets:", list(sheets)[:15], "first rows:", first.head(10).values.tolist())
         raise RuntimeError("mesh block count header not found")
-    df = pd.concat(frames, ignore_index=True)
-    code = next(c for c in df.columns if re.search(r"mb.?code|mesh.?block.?code", c, re.I))
-    dw = next(c for c in df.columns if "dwelling" in c.lower())
-    pp = next(c for c in df.columns if "person" in c.lower())
-    out = pd.DataFrame({"mb_code": pd.to_numeric(df[code], errors="coerce"),
-                        "dwellings": pd.to_numeric(df[dw], errors="coerce"),
-                        "persons": pd.to_numeric(df[pp], errors="coerce")}).dropna(subset=["mb_code"])
+    out = pd.concat(frames, ignore_index=True).dropna(subset=["mb_code"])
     out["mb_code"] = out["mb_code"].astype("int64").astype(str)
     return out[out["mb_code"].str.startswith("5")]
 
