@@ -44,8 +44,9 @@
   },
   "flood": {
    "label": "Floodplain mapping (DWER)",
-   "ok": false,
-   "error": "floodplain layer not found"
+   "ok": true,
+   "as_of": "2026-12-12",
+   "layer": "FPM 1 in 100 (1%) AEP Floodplain Development Control Area (DWER-003)"
   },
   "infrastructure": {
    "label": "New and planned train stations (METRONET, curated list)",
