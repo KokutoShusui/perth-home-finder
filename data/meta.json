@@ -1,0 +1,87 @@
+{
+ "generated": "2026-12-12",
+ "sources": {
+  "boundaries": {
+   "label": "ABS suburbs and council areas (ASGS 2021)",
+   "ok": true,
+   "as_of": "2021 boundaries"
+  },
+  "mesh_blocks": {
+   "label": "ABS mesh blocks: homes, parks, industry (2021)",
+   "ok": true,
+   "as_of": "2021"
+  },
+  "osm_places": {
+   "label": "OpenStreetMap shops, services, parks and stations",
+   "ok": true,
+   "as_of": "2026-12-12"
+  },
+  "osm_roads_rail": {
+   "label": "OpenStreetMap main roads, rail, coast and river",
+   "ok": true,
+   "as_of": "2026-12-12"
+  },
+  "schools": {
+   "label": "ACARA school profile and locations (ICSEA, enrolments)",
+   "ok": true,
+   "as_of": "2020"
+  },
+  "airport_noise": {
+   "label": "Perth Airport noise contours, ANEF 20+ (SPP 5.1)",
+   "ok": true,
+   "as_of": "2026-12-12"
+  },
+  "bushfire": {
+   "label": "Bush Fire Prone Areas (DFES / OBRM)",
+   "ok": false,
+   "error": "no layer matching Bush Fire Prone Areas (\\d{4}) in Bush_Fire_Prone_Areas"
+  },
+  "flood": {
+   "label": "Floodplain mapping (DWER)",
+   "ok": false,
+   "error": "floodplain layer not found"
+  },
+  "infrastructure": {
+   "label": "New and planned train stations (METRONET, curated list)",
+   "ok": true,
+   "as_of": "2026-12-12"
+  },
+  "census": {
+   "label": "ABS Census 2021 (population, ages, homes, tenure)",
+   "ok": true,
+   "as_of": "2021 Census"
+  },
+  "seifa": {
+   "label": "ABS SEIFA 2021 advantage index (IRSAD)",
+   "ok": true,
+   "as_of": "2021"
+  },
+  "drive_times": {
+   "label": "Driving times (OSRM on OpenStreetMap roads, off-peak)",
+   "ok": true,
+   "as_of": "2026-12-12"
+  },
+  "postcodes": {
+   "label": "ABS postcode areas",
+   "ok": true,
+   "as_of": "2026-12-12"
+  },
+  "prices": {
+   "label": "House prices: Domain suburb sales statistics",
+   "ok": false,
+   "error": "DOMAIN_API_KEY not set (free key from developer.domain.com.au)"
+  }
+ },
+ "workplaces": {
+  "cbd": {
+   "label": "Perth CBD",
+   "lat": -31.9535,
+   "lon": 115.858
+  },
+  "west": {
+   "label": "West Perth / Subiaco / Nedlands",
+   "lat": -31.948,
+   "lon": 115.83
+  }
+ }
+}
