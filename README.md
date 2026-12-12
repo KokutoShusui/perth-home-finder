@@ -4,6 +4,7 @@ An interactive map that ranks every Perth metro suburb against **your** prioriti
 
 * **Live site:** GitHub Pages (Settings → Pages → Deploy from branch `main`, folder `/`).
 * **Data:** rebuilt automatically on the 3rd of each month by `.github/workflows/refresh-data.yml`. Run it any time from the Actions tab → *Refresh data* → *Run workflow*.
+* **Homes for sale:** refreshed every morning by `.github/workflows/refresh-listings.yml` from the Domain API (houses, 300 m²+ land, up to $3.5m across Perth metro). Each visitor then filters by their own budget, land size, bedrooms and dealbreakers. Each suburb page also links to the matching realestate.com.au, Domain and REIWA searches, which are always fully current.
 * **Settings** are saved in each visitor's own browser. Nothing is sent to a server.
 
 ## Data sources
@@ -19,6 +20,7 @@ An interactive map that ranks every Perth metro suburb against **your** prioriti
 | Drive times | OSRM routing on OpenStreetMap roads (off-peak, scaled for peak) | monthly |
 | New and planned stations | `pipeline/infrastructure.json` (edit to add projects) | manual |
 | House prices and 10-year growth | Domain API, optional (add a free key as repository secret `DOMAIN_API_KEY`) | monthly |
+| Homes for sale | Domain API listings search (same key) | daily |
 
 ## Run the data build yourself
 

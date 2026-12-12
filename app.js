@@ -124,7 +124,8 @@
     workplaces: null, // filled from meta
     customTimes: {},
     basemap: 'map',
-    layers: { stations: true, schools: false },
+    layers: { stations: true, schools: false, forsale: true },
+    homes: { minLand: 600, minBeds: 3, onlyPassing: true, needLand: false },
   };
 
   // ------------------------------------------------------------------ state
@@ -132,6 +133,7 @@
     feats: [], byCode: new Map(), meta: null, schools: [], stations: null,
     profile: null, res: new Map(), ranked: [], excluded: [], binsCut: [],
     selected: null, tab: 'rank', filter: '', showExcluded: false, picking: null,
+    listings: null, homes: [], homesShown: 40,
   };
 
   function loadProfile(meta) {
@@ -141,7 +143,7 @@
     base.workplaces = Object.entries(meta.workplaces || {}).map(([id, w]) => ({ id, label: w.label, lat: w.lat, lon: w.lon, custom: false }));
     if (!p || p.v !== 1) return base;
     return { ...base, ...p, weights: { ...base.weights, ...p.weights }, sectors: { ...base.sectors, ...p.sectors },
-      deal: { ...base.deal, ...p.deal }, layers: { ...base.layers, ...p.layers },
+      deal: { ...base.deal, ...p.deal }, layers: { ...base.layers, ...p.layers }, homes: { ...base.homes, ...p.homes },
       workplaces: p.workplaces && p.workplaces.length ? p.workplaces : base.workplaces };
   }
   function saveProfile() {
@@ -227,6 +229,72 @@
     S.excluded.sort((a, b) => a.properties.name.localeCompare(b.properties.name));
     const n = ok.length;
     S.binsCut = [0.1, 0.25, 0.5, 0.75].map((q) => Math.max(1, Math.round(n * q)));
+    filterHomes();
+  }
+
+  // ------------------------------------------------------------------ homes for sale (Domain listings)
+  function prepListings() {
+    if (!S.listings) return;
+    const byName = new Map(S.feats.map((f) => [f.properties.name.toLowerCase(), f]));
+    for (const l of S.listings.listings) {
+      let f = byName.get(String(l.suburb || '').toLowerCase());
+      if (!f || (l.lat != null && !pointIn([l.lon, l.lat], f.geometry))) {
+        f = l.lat != null ? S.feats.find((x) => pointIn([l.lon, l.lat], x.geometry)) || f : f;
+      }
+      l.sal = f ? f.properties.sal_code : null;
+    }
+  }
+  function priceFits(l, budget) {
+    if (l.pmin != null) return l.pmin <= budget;
+    if (l.band) return l.band[0] < budget;
+    return true;
+  }
+  function homePasses(l) {
+    const h = S.profile.homes;
+    if (!priceFits(l, S.profile.budgetMax)) return false;
+    if (l.land != null ? l.land < h.minLand : h.needLand) return false;
+    if (l.beds != null && l.beds < h.minBeds) return false;
+    const r = l.sal ? S.res.get(l.sal) : null;
+    if (h.onlyPassing && (!r || r.reasons.length || r.rank == null)) return false;
+    return true;
+  }
+  function filterHomes() {
+    if (!S.listings) { S.homes = []; return; }
+    S.homes = S.listings.listings.filter(homePasses);
+    S.homes.sort((a, b) => (S.res.get(a.sal)?.rank ?? 1e9) - (S.res.get(b.sal)?.rank ?? 1e9)
+      || (a.pmin ?? a.band?.[0] ?? 0) - (b.pmin ?? b.band?.[0] ?? 0));
+  }
+  function when(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d)) return '';
+    return d.toLocaleString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  }
+  function homeCardHTML(l, compact, inPopup) {
+    const f = S.byCode.get(l.sal), r = l.sal ? S.res.get(l.sal) : null;
+    const spec = [l.beds != null && `${l.beds} bed`, l.baths != null && `${l.baths} bath`, l.cars != null && `${l.cars} car`,
+      l.land != null ? `${F.num(l.land)} m²` : 'land size not stated'].filter(Boolean).join(' · ');
+    const range = l.pmin == null && l.band ? ` <span class="na">(searchable in ${F.money(l.band[0] || 0)}–${F.money(l.band[1])})</span>` : '';
+    const match = r && r.rank ? `<span class="score-pill mini" style="${pillStyle(r.rank)}">${Math.round(r.score)}</span> ${esc(f.properties.name)} ranks ${r.rank} of ${S.ranked.length}`
+      : f ? `${esc(f.properties.name)} · removed by your dealbreakers` : 'Outside the suburbs covered';
+    const insp = l.insp ? `Inspect ${when(l.insp)}` : l.auction ? `Auction ${when(l.auction)}` : '';
+    return `<div class="home${compact ? ' compact' : ''}">
+      ${l.img ? `<img src="${esc(l.img)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<div class="noimg" aria-hidden="true"></div>'}
+      <div class="home-body"><b>${esc(l.price || 'Contact agent')}</b>${range}
+        <span class="addr">${esc(l.addr || '')}</span><span class="spec">${esc(spec)}</span>
+        <span class="match">${match}</span>${insp ? `<span class="spec">${esc(insp)}</span>` : ''}
+        <span class="row" style="margin-top:4px"><a class="btn small" href="${esc(l.url)}" target="_blank" rel="noopener">View on Domain</a>
+        ${l.lat != null && !inPopup ? `<button type="button" class="btn small" data-home="${esc(l.id)}">Show on map</button>` : ''}</span></div></div>`;
+  }
+  function deepLinks(p, budget) {
+    const slug = p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const pc = p.postcode || '';
+    const beds = S.profile.homes.minBeds;
+    return [
+      ['Domain', `https://www.domain.com.au/sale/${slug}-wa-${pc}/house/?price=0-${budget}&ssubs=0`],
+      ['realestate.com.au', `https://www.realestate.com.au/buy/property-house-in-${encodeURIComponent(p.name.toLowerCase()).replace(/%20/g, '+')},+wa+${pc}/list-1`],
+      ['REIWA', `https://reiwa.com.au/for-sale/${slug}/houses/?minbeds=${beds}`],
+    ];
   }
 
   // colour bins by rank: top 10%, 10-25%, 25-50%, 50-75%, bottom 25%
@@ -323,7 +391,7 @@
   function renderMapControls() {
     $('#basemap-seg').innerHTML = Object.entries(BASEMAPS).map(([id, b]) =>
       `<button type="button" data-bm="${id}" aria-pressed="${S.profile.basemap === id}">${b.label}</button>`).join('');
-    $('#layer-chips').innerHTML = [['stations', 'Train stations'], ['schools', 'Schools']].map(([id, l]) =>
+    $('#layer-chips').innerHTML = [['forsale', 'For sale'], ['stations', 'Train stations'], ['schools', 'Schools']].filter(([id]) => id !== 'forsale' || S.listings).map(([id, l]) =>
       `<button type="button" class="chip" data-layer="${id}" aria-pressed="${!!S.profile.layers[id]}">${l}</button>`).join('');
     $('#legend').innerHTML = `Match to your priorities<div class="legend-bar">${BIN_COLORS.map((c, i) =>
       `<span class="sw" style="background:${c}" title="${BIN_LABELS[i]}"></span>`).join('')}<span class="sw" style="background:#cfcbc2" title="Removed by a dealbreaker"></span></div>
@@ -356,7 +424,29 @@
       }
       overlayLayers.schools = g.addTo(map);
     }
+    if (S.profile.layers.forsale && S.homes.length) {
+      const g = L.layerGroup();
+      for (const l of S.homes) {
+        if (l.lat == null) continue;
+        const m = L.circleMarker([l.lat, l.lon], { radius: 6, color: '#fff', weight: 1.5, fillColor: '#b4232c', fillOpacity: 0.95 });
+        m.bindPopup(() => homeCardHTML(l, true, true), { maxWidth: 300, minWidth: 240 });
+        m.bindTooltip(esc(l.price || 'Contact agent'));
+        m._homeId = l.id;
+        m.addTo(g);
+      }
+      overlayLayers.forsale = g.addTo(map);
+    }
     drawWorkplaces();
+  }
+  function showHome(id) {
+    const g = overlayLayers.forsale;
+    const l = S.listings?.listings.find((x) => String(x.id) === String(id));
+    if (!l) return;
+    if (!g) { S.profile.layers.forsale = true; renderMapControls(); syncOverlays(); }
+    const mk = overlayLayers.forsale?.getLayers().find((x) => String(x._homeId) === String(id));
+    map.setView([l.lat, l.lon], Math.max(map.getZoom(), 16));
+    setSheet('peek');
+    if (mk) mk.openPopup(); else L.popup({ maxWidth: 300 }).setLatLng([l.lat, l.lon]).setContent(homeCardHTML(l, true, true)).openOn(map);
   }
 
   function drawWorkplaces() {
@@ -408,6 +498,16 @@
         </div>
       </div>
       <div class="section">
+        <h3>Homes for sale</h3>
+        ${S.listings ? `<p class="hint">${S.listings.count.toLocaleString('en-AU')} Perth houses for sale from Domain, updated ${esc(when(S.listings.generated))}. Showing homes up to your maximum price.</p>` : '<p class="hint">Live listings switch on once a free Domain API key is added.</p>'}
+        <div class="row">
+          <label class="field" style="flex:1">Minimum land (m²)<input type="number" inputmode="numeric" step="50" min="0" id="h-land" value="${p.homes.minLand}"></label>
+          <label class="field" style="flex:1">Minimum bedrooms<input type="number" inputmode="numeric" step="1" min="0" max="8" id="h-beds" value="${p.homes.minBeds}"></label>
+        </div>
+        <label class="check"><input type="checkbox" id="h-pass" ${p.homes.onlyPassing ? 'checked' : ''}><span>Only in suburbs that pass my dealbreakers</span></label>
+        <label class="check"><input type="checkbox" id="h-needland" ${p.homes.needLand ? 'checked' : ''}><span>Hide listings that don’t state a land size</span></label>
+      </div>
+      <div class="section">
         <h3>Workplaces</h3>
         <p class="hint">Commutes use the slower of your workplaces, so neither of you ends up with a long trip.</p>
         ${p.workplaces.map((w, i) => `
@@ -446,6 +546,10 @@
     else if (t.dataset.deal) { p.deal[t.dataset.deal] = t.checked; update(); }
     else if (t.id === 'budget') { p.budgetMax = Math.max(0, +t.value || 0); update(); }
     else if (t.id === 'minblock') { p.minBlockM2 = Math.max(0, +t.value || 0); update(); }
+    else if (t.id === 'h-land') { p.homes.minLand = Math.max(0, +t.value || 0); update(); }
+    else if (t.id === 'h-beds') { p.homes.minBeds = Math.max(0, +t.value || 0); update(); }
+    else if (t.id === 'h-pass') { p.homes.onlyPassing = t.checked; update(); }
+    else if (t.id === 'h-needland') { p.homes.needLand = t.checked; update(); }
   }
   function onSettingsClick(e) {
     const t = e.target.closest('button'); if (!t) return;
@@ -545,8 +649,16 @@
     if (S.selected) { body.innerHTML = detailHTML(S.selected); return; }
     const tabs = `<div class="tabs" role="tablist">
         <button type="button" data-tab="rank" aria-pressed="${S.tab === 'rank'}">Ranking</button>
-        <button type="button" data-tab="data" aria-pressed="${S.tab === 'data'}">Data and sources</button></div>`;
+        ${S.listings ? `<button type="button" data-tab="homes" aria-pressed="${S.tab === 'homes'}">For sale (${S.homes.length})</button>` : ''}
+        <button type="button" data-tab="data" aria-pressed="${S.tab === 'data'}">Sources</button></div>`;
     if (S.tab === 'data') { body.innerHTML = tabs + dataHTML(); return; }
+    if (S.tab === 'homes' && S.listings) {
+      body.innerHTML = `${tabs}<p class="summary">${S.homes.length} houses for sale match your price, land and bedroom settings${S.profile.homes.onlyPassing ? ' in suburbs that pass your dealbreakers' : ''}, best-matching suburbs first. Listings from Domain, updated ${esc(when(S.listings.generated))}.</p>
+        ${S.homes.slice(0, S.homesShown).map((l) => homeCardHTML(l)).join('')}
+        ${S.homes.length > S.homesShown ? '<p><button class="btn small" id="more-homes">Show more</button></p>' : ''}
+        <p class="hint" style="margin-top:10px">Some agents only list on realestate.com.au or REIWA. Each suburb's page links to those searches.</p>`;
+      return;
+    }
     const q = S.filter.trim().toLowerCase();
     const rows = (S.showExcluded ? S.excluded : S.ranked).filter((f) => !q || f.properties.name.toLowerCase().includes(q));
     const limit = q ? 400 : 60;
@@ -596,7 +708,6 @@
     ];
     const sv = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${p.rep_lat},${p.rep_lon}`;
     const gm = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name + ' WA ' + (p.postcode || ''))}`;
-    const reiwa = `https://reiwa.com.au/suburb/${p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}/`;
     return `<button type="button" class="back" id="back">‹ All suburbs</button>
       <div class="detail-head"><div><h2>${esc(p.name)}</h2><div class="meta">${esc(p.lga)}${p.postcode ? ' · ' + esc(p.postcode) : ''}${p.population ? ` · ${F.num(p.population)} residents` : ''}</div></div>
         <div class="big-score" style="color:${r.rank ? BIN_COLORS[Math.min(binOf(r.rank), 1)] : '#8b9088'}">${r.score == null ? '–' : Math.round(r.score)}<small>${r.rank ? `Rank ${r.rank} of ${S.ranked.length}` : 'Not ranked'}</small></div></div>
@@ -621,11 +732,19 @@
             <span class="val">${v == null ? '–' : Math.round(v)}</span></button>
           <div class="metrics" hidden><p class="hint" style="margin-bottom:6px">${esc(cat.note)} Numbers on the right: better than this % of Perth suburbs.</p>${rows}</div></div>`;
       }).join('')}
+      ${(() => {
+        const here = S.homes.filter((l) => l.sal === code);
+        const links = deepLinks(p, prof.budgetMax);
+        return `<h3 style="margin-top:16px">Homes for sale in ${esc(p.name)}</h3>
+          ${S.listings ? (here.length ? here.slice(0, 6).map((l) => homeCardHTML(l, true)).join('') + (here.length > 6 ? `<p class="hint">${here.length - 6} more on the map.</p>` : '')
+            : `<p class="hint">No Domain listings here match your price, land and bedroom settings right now.</p>`) : ''}
+          <p class="hint" style="margin:8px 0 4px">See every current listing:</p>
+          <div class="row">${links.map(([n, u]) => `<a class="btn small" href="${esc(u)}" target="_blank" rel="noopener">${n}</a>`).join('')}</div>`;
+      })()}
       <div class="actions">
         <button class="btn" id="zoom-to">Zoom to suburb</button>
         <a class="btn" href="${sv}" target="_blank" rel="noopener">Street View</a>
         <a class="btn" href="${gm}" target="_blank" rel="noopener">Google Maps</a>
-        <a class="btn" href="${reiwa}" target="_blank" rel="noopener">REIWA sales</a>
       </div>
       <p class="hint">Suburb figures are measured from every block of homes in ${esc(p.name)}, not just its centre. Individual streets can differ: the address report (next stage) checks a specific home.</p>`;
   }
@@ -635,6 +754,7 @@
     return `<p class="summary">Data last rebuilt ${esc(S.meta.generated)}. It refreshes automatically each month.</p>
       <ul class="sources">${Object.values(src).map((s) => `<li><span class="${s.ok ? 'ok' : 'no'}">${s.ok ? '●' : '○'}</span> ${esc(s.label)}${s.ok ? (s.as_of ? ` · ${esc(s.as_of)}` : '') : ' · <b>unavailable this month</b>'}${s.layer ? `<br><small>${esc(s.layer)}</small>` : ''}</li>`).join('')}
       ${src.prices ? '' : '<li><span class="no">○</span> House prices · not connected</li>'}
+      ${S.listings ? `<li><span class="ok">●</span> Homes for sale: Domain · ${S.listings.count} listings · updated ${esc(when(S.listings.generated))}</li>` : '<li><span class="no">○</span> Homes for sale (Domain) · not connected</li>'}
       <li><span class="no">○</span> Suburb crime rates (WA Police) · not yet included</li></ul>
       <h3 style="margin-top:16px">How scores work</h3>
       <p class="hint">Each measure is compared across all ${S.feats.length} Perth metro suburbs and turned into a 0–100 score: 80 means better than 80% of suburbs. Measures are averaged into factors, and factors are combined using your weights. Dealbreakers remove suburbs before ranking. Map colours show rank groups: top 10%, next 15%, and so on.</p>
@@ -747,6 +867,7 @@
   function scheduleUpdate() { clearTimeout(upd); upd = setTimeout(update, 120); }
   function update() {
     computeAll(); restyle(); renderResults(); saveProfile();
+    if (S.profile.layers.forsale) syncOverlays();
   }
 
   function wire() {
@@ -764,7 +885,9 @@
     const rb = $('#results-body');
     rb.addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
-      if (b.dataset.sal) select(b.dataset.sal);
+      if (b.dataset.home) showHome(b.dataset.home);
+      else if (b.id === 'more-homes') { S.homesShown += 40; renderResults(); }
+      else if (b.dataset.sal) select(b.dataset.sal);
       else if (b.dataset.tab) { S.tab = b.dataset.tab; renderResults(); }
       else if (b.id === 'back') deselect();
       else if (b.id === 'toggle-excl') { S.showExcluded = !S.showExcluded; renderResults(); }
@@ -804,11 +927,13 @@
       S.feats = geo.features.filter((f) => f.properties && f.properties.name);
       S.feats.forEach((f) => S.byCode.set(f.properties.sal_code, f));
       S.profile = loadProfile(meta);
-      const [sch, st] = await Promise.all([
+      const [sch, st, li] = await Promise.all([
         fetch('data/schools.json').then((r) => r.ok ? r.json() : null).catch(() => null),
         fetch('data/stations.json').then((r) => r.ok ? r.json() : null).catch(() => null),
+        fetch('data/listings.json', { cache: 'no-cache' }).then((r) => r.ok ? r.json() : null).catch(() => null),
       ]);
       S.schools = sch?.schools || []; S.stations = st;
+      if (li && Array.isArray(li.listings)) { S.listings = li; prepListings(); }
       computeAll();
       initMap();
       renderSettings(); renderResults(); wire(); initSheet();

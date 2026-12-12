@@ -381,8 +381,9 @@ def drive_times(points, dests, batch=80):
 # ---------------------------------------------------------------- prices (Domain API, optional)
 def domain_prices(subs):
     """subs: DataFrame with name, postcode. Needs env DOMAIN_API_KEY. Returns per-suburb medians."""
-    key = os.environ.get("DOMAIN_API_KEY")
-    if not key:
+    from listings import auth_headers
+    headers = auth_headers()
+    if not headers:
         raise RuntimeError("DOMAIN_API_KEY not set (free key from developer.domain.com.au)")
     rows = []
     for _, s in subs.iterrows():
@@ -393,7 +394,7 @@ def domain_prices(subs):
         try:
             r = get(url, params={"propertyCategory": "house", "periodSize": "years",
                                  "startingPeriodRelativeToCurrent": 1, "totalPeriods": 11},
-                    headers={"X-Api-Key": key}, tries=2, timeout=60)
+                    headers=headers, tries=2, timeout=60)
             series = r.json().get("series", {}).get("seriesInfo", [])
         except Exception as e:  # noqa: BLE001
             print("  domain", s["name"], e)

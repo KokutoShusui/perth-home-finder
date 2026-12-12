@@ -276,13 +276,15 @@ def main():
     write(sal, args.out)
 
 
-def clean(v):
+def clean(v, key=""):
     if v is None:
         return None
     if isinstance(v, (float, np.floating)):
         if not math.isfinite(v):
             return None
-        return round(float(v), 4 if abs(v) < 10 else 1)
+        if key.endswith(("_lat", "_lon")):
+            return round(float(v), 5)
+        return round(float(v), 4 if abs(v) < 10 else 2 if abs(v) < 1000 else 0)
     if isinstance(v, (np.integer,)):
         return int(v)
     return v
@@ -294,7 +296,7 @@ def write(sal, out):
     drop = {"area_m2"}
     feats = []
     for _, r in sal.iterrows():
-        props = {k: clean(v) for k, v in r.items() if k not in drop and k != "geometry"}
+        props = {k: clean(v, k) for k, v in r.items() if k not in drop and k != "geometry"}
         props["area_km2"] = round(r["area_m2"] / 1e6, 2)
         geom = json.loads(gpd.GeoSeries([r.geometry]).to_json())["features"][0]["geometry"]
         geom = round_coords(geom)
