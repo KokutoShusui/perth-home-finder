@@ -85,8 +85,8 @@
   },
   "ato_income": {
    "label": "ATO median taxable income by postcode",
-   "ok": false,
-   "error": "sequence item 0: expected str instance, float found"
+   "ok": true,
+   "as_of": "2023\u201324"
   },
   "prices": {
    "label": "House prices: Domain suburb sales statistics",
