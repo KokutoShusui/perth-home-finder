@@ -1,70 +1,67 @@
 """Prints what newer data sources expose, so the build can be wired to them accurately."""
-import json
+import io
 import re
 
+import pandas as pd
 import requests
 
 S = requests.Session()
 S.headers["User-Agent"] = "PerthHomeFinder/1.0 (diagnostics)"
 
-
-def j(url, **p):
-    r = S.get(url, params=p, timeout=120)
-    r.raise_for_status()
-    return r.json()
-
-
-print("=== ABS geo services (SA2 2021) ===")
-try:
-    svc = j("https://geo.abs.gov.au/arcgis/rest/services/Hosted", f="json")["services"]
-    names = [s["name"] for s in svc if re.search(r"SA2", s["name"]) and "2021" in s["name"]]
-    print(names)
-    for nm in names:
-        if not re.search(r"Population_and_people|Economy_and_industry|Income|Family_and_community", nm):
-            continue
-        typ = next(s["type"] for s in svc if s["name"] == nm)
-        lay = j(f"https://geo.abs.gov.au/arcgis/rest/services/{nm}/{typ}/0", f="json")
-        al = [(f["name"], f.get("alias", "")) for f in lay.get("fields", [])]
-        years = sorted({m for _, a in al for m in re.findall(r"Data year: (\d{4})", a)})
-        print(f"\n--- {nm} ({len(al)} fields, data years {years})")
-        for n, a in al:
-            if re.search(r"Estimated resident population \(no|0-14|aged 0|dwelling|houses|Median age|income|Building", a, re.I):
-                print("  ", n, "|", a)
-except Exception as e:  # noqa: BLE001
-    print("ABS geo error", e)
-
-print("\n=== ATO taxation statistics on data.gov.au ===")
-try:
-    res = j("https://data.gov.au/data/api/3/action/package_search", q="taxation statistics individuals", rows=20)
-    for p in res["result"]["results"]:
-        if re.match(r"taxation-statistics-20\d\d-\d\d$", p["name"]):
-            t8 = [(r["name"], r["url"]) for r in p["resources"] if re.search(r"table 8\b|Table 8$", r["name"], re.I)]
-            print(p["name"], t8[:2])
-except Exception as e:  # noqa: BLE001
-    print("ATO error", e)
-
-print("\n=== WA Police crime statistics app ===")
-for url in ["https://www.police.wa.gov.au/crime/crimestatistics", "https://www.police.wa.gov.au/Crime/CrimeStatistics"]:
+print("=== ABS Data API dataflows ===")
+flows = []
+for base in ["https://data.api.abs.gov.au/rest", "https://api.data.abs.gov.au"]:
     try:
-        r = S.get(url, timeout=60)
-        print(url, r.status_code, len(r.text))
-        scripts = re.findall(r'<script[^>]+src="([^"]+)"', r.text)
-        print(" scripts:", scripts[:30])
-        for m in sorted(set(re.findall(r'["\'](/?[A-Za-z0-9_/.-]*(?:api|Api|API|json|Json|crime|Crime)[A-Za-z0-9_/.?=&-]*)["\']', r.text)))[:60]:
-            print("  hint:", m)
-        for s in scripts:
-            if not s.startswith("http"):
-                s = "https://www.police.wa.gov.au" + (s if s.startswith("/") else "/" + s)
-            if re.search(r"jquery|bootstrap|analytics|gtm|google", s, re.I):
-                continue
-            try:
-                js = S.get(s, timeout=60).text
-            except Exception:  # noqa: BLE001
-                continue
-            hits = sorted(set(re.findall(r'["\'](https?://[^"\']+|/[A-Za-z0-9_/.-]*(?:api|Api|API|Service|service|\.json|\.ashx|\.asmx|Locality|locality|Suburb|suburb)[A-Za-z0-9_/.?=&-]*)["\']', js)))
-            if hits:
-                print(" in", s, len(js))
-                for h in hits[:80]:
-                    print("    ", h)
+        r = S.get(f"{base}/dataflow/ABS", params={"detail": "allstubs"},
+                  headers={"Accept": "application/vnd.sdmx.structure+json"}, timeout=120)
+        print(base, r.status_code, r.headers.get("content-type"))
+        d = r.json()
+        dfs = d.get("data", {}).get("dataflows", []) or d.get("references", {}).values()
+        for f in dfs:
+            nm = f.get("name") or (f.get("names") or {}).get("en", "")
+            flows.append((f["id"], f.get("version"), nm))
+        break
     except Exception as e:  # noqa: BLE001
-        print(url, "error", e)
+        print(base, "error", e)
+for fid, ver, nm in flows:
+    if re.search(r"resident population|regional pop|building approv|ERP|dwelling", f"{fid} {nm}", re.I):
+        print(" ", fid, ver, "|", nm)
+
+print("\n=== Sample data from candidate flows ===")
+for fid, ver, nm in flows:
+    if not re.search(r"(ERP.*(ASGS2021|SA2))|(BA.*SA2)|(BUILDING.*SA2)", fid, re.I):
+        continue
+    for base in ["https://data.api.abs.gov.au/rest", "https://api.data.abs.gov.au"]:
+        try:
+            r = S.get(f"{base}/data/ABS,{fid},{ver}/all", params={"startPeriod": "2024", "endPeriod": "2025"},
+                      headers={"Accept": "application/vnd.sdmx.data+csv;labels=both"}, timeout=300, stream=True)
+            print(fid, base, r.status_code)
+            if r.status_code != 200:
+                print(r.text[:300])
+                continue
+            raw = r.raw.read(4_000_000, decode_content=True)
+            df = pd.read_csv(io.BytesIO(raw), nrows=20000, on_bad_lines="skip")
+            print(" columns:", list(df.columns))
+            for c in df.columns:
+                vals = df[c].astype(str).unique()
+                print(f"   {c}: {len(vals)} e.g. {list(vals[:8])}")
+            break
+        except Exception as e:  # noqa: BLE001
+            print(fid, base, "error", e)
+
+print("\n=== WA Police crime time series workbook ===")
+try:
+    page = S.get("https://www.wa.gov.au/organisation/western-australia-police-force/crime-statistics", timeout=60).text
+    links = sorted(set(re.findall(r'href="([^"]+\.(?:xlsx|csv|xls))"', page, re.I)) | set(re.findall(r'href="(/media/\d+/download[^"]*)"', page)))
+    print(links)
+    for l in links:
+        url = l if l.startswith("http") else "https://www.wa.gov.au" + l
+        r = S.get(url, timeout=300)
+        print(url, r.status_code, r.headers.get("content-type"), len(r.content))
+        if b"PK" == r.content[:2]:
+            xl = pd.read_excel(io.BytesIO(r.content), sheet_name=None, header=None, nrows=12)
+            for k, v in list(xl.items())[:12]:
+                print(" sheet", k, v.shape)
+                print(v.head(8).to_string()[:1500])
+except Exception as e:  # noqa: BLE001
+    print("police error", e)
