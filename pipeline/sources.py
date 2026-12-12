@@ -293,7 +293,10 @@ def schools():
     def latest(word):
         cands = [l for l in links if word in l.lower()]
         print(f"  ACARA {word} files:", [l.split('/')[-1] for l in cands][-6:])
-        cands.sort(key=lambda l: max([int(y) for y in re.findall(r"20\d\d", l)] or [0]))
+        def key(l):
+            yrs = [int(y) for y in re.findall(r"20\d\d", l)] or [0]
+            return (max(yrs), -len(yrs))  # newest year; single-year file before a multi-year one
+        cands.sort(key=key)
         return cands[-1]
 
     prof = _read_acara(latest("profile"))
@@ -301,7 +304,10 @@ def schools():
     idc = _col(prof, "acara", "id")
     df = prof.merge(loc[[_col(loc, "acara", "id"), _col(loc, "latitude"), _col(loc, "longitude")]],
                     left_on=idc, right_on=_col(loc, "acara", "id"), how="left")
-    df = df[df[_col(df, "state")] == "WA"]
+    df = df[df[_col(df, "state", exclude=("sector",))] == "WA"]
+    yc = _col(df, "calendar", "year") or _col(df, "year", exclude=("range", "level"))
+    if yc is not None:
+        df = df.sort_values(yc).drop_duplicates(idc, keep="last")
     out = pd.DataFrame({
         "id": df[idc].astype(str),
         "name": df[_col(df, "school", "name")],
@@ -400,7 +406,8 @@ def flood():
 
     def rank(f):
         n = f[2].lower()
-        return (("floodplain" in n) + ("development control" in n) + ("100" in n or "1%" in n)
+        return (3 * ("floodway and flood fringe area" in n) + ("100" in n or "1%" in n)
+                - 2 * ("development control" in n) - 2 * ("historic" in n)
                 - 3 * bool(re.search(r"contour|height|line|point|level|historic", n)))
     found.sort(key=rank, reverse=True)
     for nm, lid, lname in found:
