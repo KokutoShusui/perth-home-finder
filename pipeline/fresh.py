@@ -90,9 +90,10 @@ def ato_income():
     sheets = pd.read_excel(download(url), sheet_name=None, header=None)
     sh = max(sheets.values(), key=len)
     # header rows: find the row holding "Postcode", years sit in the row above or the same row
-    hr = next(i for i in range(15) if sh.iloc[i].astype(str).str.contains("Postcode", case=False).any())
-    head = sh.iloc[max(0, hr - 2):hr + 1].astype(str).agg(" ".join).str.replace("nan", "", regex=False)
-    cols = list(head)
+    hr = next(i for i in range(15) if any("postcode" in str(v).lower() for v in sh.iloc[i].tolist()))
+    block = sh.iloc[max(0, hr - 2):hr + 1]
+    cols = [" ".join(str(v) for v in block.iloc[:, j] if pd.notna(v)) for j in range(block.shape[1])]
+    print("  ATO header sample:", [c for c in cols if c][:8])
     body = sh.iloc[hr + 1:]
     pc_col = next(j for j, c in enumerate(cols) if re.search(r"postcode", c, re.I))
     med = {}
