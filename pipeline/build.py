@@ -64,6 +64,16 @@ def main():
     if mb is None:
         raise SystemExit("Cannot continue without mesh blocks")
     homes = K.Homes(mb, sal)
+    mbc = step("mb_counts", SRC.mb_counts, label="ABS Census 2021 dwellings per mesh block", as_of="2021 Census",
+               cache_dir=cd)
+    if mbc is not None:
+        dw = homes.res["mb_code"].astype(str).str.replace(r"\.0$", "", regex=True).map(
+            mbc.set_index("mb_code")["dwellings"])
+        homes.res["dwellings"] = dw.to_numpy()
+        # weight each block of homes by its number of dwellings (blocks empty in 2021 count by area)
+        homes.w = np.where(dw.fillna(0).to_numpy() > 0, dw.fillna(0).to_numpy(), homes.res["area"].to_numpy() / 700)
+        lot = homes.res["area"].to_numpy() * 0.75 / dw.to_numpy()
+        homes.metrics["lot"] = np.where(dw.fillna(0).to_numpy() >= 3, lot, np.nan)
 
     # residential land per suburb; drop non-residential localities
     res_area = homes.res.groupby("sal_code")["area"].sum() / 1e4
@@ -72,6 +82,7 @@ def main():
     keep = np.isin(homes.sal, sal["sal_code"].to_numpy())
     homes.res = homes.res[keep].reset_index(drop=True)
     homes.xy, homes.w, homes.sal = homes.xy[keep], homes.w[keep], homes.sal[keep]
+    homes.metrics = {k: v[keep] for k, v in homes.metrics.items()}
     print(f"{len(sal)} metro suburbs, {len(homes.xy)} residential mesh blocks")
 
     # representative point per suburb: residential block nearest the weighted centre of housing
@@ -87,6 +98,8 @@ def main():
     sal["rep_lat"] = sal["sal_code"].map(dict(zip(reps.keys(), rp.y)))
 
     specs = {}
+    if "lot" in homes.metrics:
+        specs["est_block_m2"] = ("lot", "median")
 
     # --- parks and industry from mesh blocks
     parks_xy = K.densify(homes.parks, 25)
@@ -150,8 +163,9 @@ def main():
         homes.metrics["noise"] = K.noise_index(homes.metrics)
         specs["noise_index"] = ("noise", "mean")
         specs["quiet_share"] = ("noise", "share<0.2")
-    if "d_beach" in homes.metrics and "d_coast" in homes.metrics:
-        homes.metrics["d_beach"] = np.fmin(homes.metrics["d_beach"], homes.metrics["d_coast"] + 150)
+    if "d_coast" in homes.metrics:
+        # "beach" means the ocean coast; river beaches count under the river measure instead
+        homes.metrics["d_beach"] = homes.metrics["d_coast"] + 100
 
     # --- schools
     sch = step("schools", SRC.schools, label="ACARA school profile and locations (ICSEA, enrolments)",
@@ -217,7 +231,8 @@ def main():
     infra_pts = []
     for p in infra:
         if p.get("lat") is None:
-            ll = st_lookup.get(p["name"].lower())
+            key = p["name"].lower()
+            ll = st_lookup.get(key) or next((v for k, v in st_lookup.items() if k.startswith(key)), None)
             if not ll:
                 print("  infrastructure: no coordinates for", p["name"])
                 continue
@@ -246,7 +261,10 @@ def main():
         est = (sal["res_area_ha"] * 1e4 * 0.72) / (
             sal["separate_houses"].fillna(0) + 0.6 * sal["semi_dwellings"].fillna(0)
             + 0.12 * sal["flat_dwellings"].fillna(0)).replace(0, np.nan)
-        sal["est_block_m2"] = est.clip(upper=5000)
+        if "est_block_m2" in sal:
+            sal["est_block_m2"] = sal["est_block_m2"].fillna(est).clip(upper=5000)
+        else:
+            sal["est_block_m2"] = est.clip(upper=5000)
     se = step("seifa", SRC.seifa, label="ABS SEIFA 2021 advantage index (IRSAD)", as_of="2021", cache_dir=cd)
     if se is not None:
         sal = sal.merge(se, on="sal_code", how="left")

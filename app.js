@@ -59,7 +59,7 @@
     ['dist_sport_m', 'family', 'Nearest sports or leisure centre', -1, 'dist', 0.6, 'osm_places'],
     ['kids_share', 'family', 'Residents aged 0–14', 1, 'pct', 0.6, 'census'],
 
-    ['dist_beach_m', 'lifestyle', 'Nearest beach', -1, 'dist', 1, 'osm_places'],
+    ['dist_beach_m', 'lifestyle', 'Nearest ocean beach', -1, 'dist', 1, 'osm_roads_rail'],
     ['dist_river_m', 'lifestyle', 'Nearest river foreshore', -1, 'dist', 0.6, 'osm_roads_rail'],
     ['park_share', 'lifestyle', 'Parkland share of the suburb', 1, 'pct', 1, 'mesh_blocks'],
     ['dist_supermarket_m', 'lifestyle', 'Nearest supermarket', -1, 'dist', 1, 'osm_places'],
@@ -85,7 +85,7 @@
     ['share_bushfire', 'climate', 'Homes in bushfire-prone areas', -1, 'pct', 1, 'bushfire'],
     ['share_flood', 'climate', 'Homes in mapped floodplain', -1, 'pct', 1, 'flood'],
 
-    ['est_block_m2', 'block', 'Estimated typical house block', 1, 'm2', 1.5, 'census'],
+    ['est_block_m2', 'block', 'Estimated typical block (land per home)', 1, 'm2', 1.5, 'mb_counts'],
     ['house_share', 'block', 'Separate houses (share of homes)', 1, 'pct', 1, 'census'],
   ].map(([id, cat, label, dir, fmt, w, src, sector]) => ({ id, cat, label, dir, fmt, w, src, sector }));
 

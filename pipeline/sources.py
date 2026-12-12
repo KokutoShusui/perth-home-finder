@@ -65,6 +65,34 @@ def mesh_blocks():
     return mb.rename(columns={code: "mb_code", cat: "category"})
 
 
+def mb_counts():
+    """2021 Census dwelling and person counts for every mesh block (ABS)."""
+    page = get("https://www.abs.gov.au/census/guide-census-data/mesh-block-counts/2021").text
+    links = re.findall(r'href="([^"]+\.xlsx)"', page, re.I)
+    if not links:
+        raise RuntimeError("mesh block counts download not found")
+    url = links[0] if links[0].startswith("http") else "https://www.abs.gov.au" + links[0]
+    print("  mesh block counts:", url)
+    sheets = pd.read_excel(download(url), sheet_name=None, header=None)
+    frames = []
+    for sh in sheets.values():
+        hdr = next((i for i in range(min(15, len(sh))) if sh.iloc[i].astype(str).str.contains("MB_CODE", case=False).any()), None)
+        if hdr is None:
+            continue
+        df = sh.iloc[hdr + 1:].copy()
+        df.columns = [str(c).strip() for c in sh.iloc[hdr]]
+        frames.append(df)
+    df = pd.concat(frames, ignore_index=True)
+    code = next(c for c in df.columns if "mb_code" in c.lower())
+    dw = next(c for c in df.columns if "dwelling" in c.lower())
+    pp = next(c for c in df.columns if "person" in c.lower())
+    out = pd.DataFrame({"mb_code": pd.to_numeric(df[code], errors="coerce"),
+                        "dwellings": pd.to_numeric(df[dw], errors="coerce"),
+                        "persons": pd.to_numeric(df[pp], errors="coerce")}).dropna(subset=["mb_code"])
+    out["mb_code"] = out["mb_code"].astype("int64").astype(str)
+    return out[out["mb_code"].str.startswith("5")]
+
+
 def postcodes():
     poa = arcgis_query(f"{C.ABS_GEO}/ASGS2021/POA/MapServer/0", where="1=1",
                        out_fields="poa_code_2021", bbox=C.BBOX, max_offset=0.0002, page=200)
@@ -260,7 +288,8 @@ def schools():
     links = [l if l.startswith("http") else "https://acara.edu.au" + l for l in links]
 
     def latest(word):
-        cands = [l for l in links if word in l.lower() and "2008" not in l]
+        cands = [l for l in links if word in l.lower()]
+        print(f"  ACARA {word} files:", [l.split('/')[-1] for l in cands][-6:])
         cands.sort(key=lambda l: max([int(y) for y in re.findall(r"20\d\d", l)] or [0]))
         return cands[-1]
 
@@ -332,13 +361,15 @@ def _latest_layer(service, pattern, skip=None):
             if not best or yr > best[0]:
                 best = (yr, lyr["id"], nm)
     if not best:
+        print(f"  layers in {service}:", [l["name"] for l in info.get("layers", [])])
         raise RuntimeError(f"no layer matching {pattern} in {service}")
     print(f"  using {service} layer {best[1]}: {best[2]}")
     return f"{C.SLIP}/{service}/MapServer/{best[1]}", best[2]
 
 
 def bushfire():
-    url, nm = _latest_layer("Bush_Fire_Prone_Areas", r"Bush Fire Prone Areas (\d{4})", skip="designated")
+    url, nm = _latest_layer("Bush_Fire_Prone_Areas", r"bush ?fire prone areas?\b.*?OBRM-0*(\d+)",
+                            skip="designated|planning")
     g = arcgis_query(url, bbox=C.BBOX, out_fields="objectid", max_offset=0.0001, page=1000)
     g.attrs["layer"] = nm
     return g[["geometry"]]
@@ -346,12 +377,14 @@ def bushfire():
 
 def flood():
     svc = get(C.SLIP, params={"f": "json"}).json().get("services", [])
+    print("  SLIP services:", [s["name"].split("/")[-1] for s in svc])
     for s in svc:
         nm = s["name"].split("/")[-1]
-        if not re.search(r"water|flood|hydro", nm, re.I):
+        if not re.search(r"water|flood|hydro|dwer|environment", nm, re.I):
             continue
         try:
-            url, lname = _latest_layer(nm, r"flood\w*.*?(?:100|area)()")
+            url, lname = _latest_layer(nm, r"flood(?:plain| ?way| ?fringe| ?area|.*1 ?in ?100|.*1% ?AEP).*?()",
+                                       skip="contour|height|line|point")
         except Exception:  # noqa: BLE001
             continue
         g = arcgis_query(url, bbox=C.BBOX, out_fields="objectid", max_offset=0.0001, page=1000)

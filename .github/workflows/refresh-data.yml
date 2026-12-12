@@ -27,7 +27,9 @@ jobs:
       - name: Build data
         env:
           DOMAIN_API_KEY: ${{ secrets.DOMAIN_API_KEY }}
-        run: python pipeline/build.py --out data 2>&1 | tee build.log
+        run: |
+          set -o pipefail
+          python pipeline/build.py --out data 2>&1 | tee build.log
       - name: Commit updated data
         run: |
           git config user.name "data-refresh-bot"
