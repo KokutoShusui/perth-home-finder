@@ -13,8 +13,8 @@
   },
   "mb_counts": {
    "label": "ABS Census 2021 dwellings per mesh block",
-   "ok": false,
-   "error": "Reindexing only valid with uniquely valued Index objects"
+   "ok": true,
+   "as_of": "2021 Census"
   },
   "osm_places": {
    "label": "OpenStreetMap shops, services, parks and stations",
