@@ -61,6 +61,12 @@
    "as_of": "2026-12-13",
    "count": 1181
   },
+  "roads": {
+   "label": "OpenStreetMap road types",
+   "ok": true,
+   "as_of": "2026-12-13",
+   "count": 2613
+  },
   "airport_noise": {
    "label": "Perth Airport noise contours, ANEF 20+ (SPP 5.1)",
    "ok": true,
