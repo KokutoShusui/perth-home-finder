@@ -90,12 +90,12 @@
     ['share_bushfire', 'climate', 'Homes in bushfire-prone areas', -1, 'pct', 1, 'bushfire'],
     ['share_flood', 'climate', 'Homes in mapped floodplain', -1, 'pct', 1, 'flood'],
 
-    ['est_block_m2', 'block', 'Estimated typical block (land per home)', 1, 'm2', 1.5, 'mb_counts'],
+    ['est_block_m2', 'block', 'Estimated typical block (land per home), scored against your minimum', 1, 'm2', 2, 'mb_counts'],
     ['house_share', 'block', 'Separate houses (share of homes)', 1, 'pct', 1, 'census'],
   ].map(([id, cat, label, dir, fmt, w, src, sector, supersededBy]) => ({ id, cat, label, dir, fmt, w, src, sector, supersededBy }));
 
   const PRESETS = {
-    young_family: { label: 'Young family', w: { schools: 20, future: 15, commute: 15, family: 12, lifestyle: 13, quiet: 10, community: 5, climate: 5, block: 5 } },
+    young_family: { label: 'Young family', w: { schools: 18, future: 12, commute: 13, family: 10, lifestyle: 10, quiet: 9, community: 4, climate: 4, block: 20 } },
     professional: { label: 'Professional couple', w: { schools: 4, future: 15, commute: 25, family: 3, lifestyle: 25, quiet: 10, community: 8, climate: 5, block: 5 } },
     first_home: { label: 'First-home buyer', w: { schools: 12, future: 20, commute: 20, family: 10, lifestyle: 13, quiet: 8, community: 7, climate: 5, block: 5 } },
     retiree: { label: 'Retiree', w: { schools: 0, future: 5, commute: 0, family: 3, lifestyle: 30, quiet: 25, community: 12, climate: 15, block: 10 } },
@@ -107,18 +107,18 @@
       test: (p) => p.share_aircraft_noise != null && p.share_aircraft_noise > 0.2, why: (p) => `${F.pct(p.share_aircraft_noise)} of homes inside airport noise contours` },
     { id: 'freewayRail', label: 'Freeway or rail noise', hint: 'Remove suburbs where over 35% of homes are within 150 m of a freeway or 100 m of a rail line. Individual addresses are checked in the address report.',
       test: (p) => (p.share_near_freeway ?? 0) + (p.share_near_rail ?? 0) > 0.35, why: (p) => `${F.pct((p.share_near_freeway ?? 0) + (p.share_near_rail ?? 0))} of homes beside a freeway or rail line` },
-    { id: 'hazards', label: 'Bushfire or flood risk', hint: 'Remove suburbs where over half the homes are bushfire-prone or over 20% are in a mapped floodplain.',
-      test: (p) => (p.share_bushfire ?? 0) > 0.5 || (p.share_flood ?? 0) > 0.2, why: (p) => (p.share_bushfire ?? 0) > 0.5 ? `${F.pct(p.share_bushfire)} of homes bushfire-prone` : `${F.pct(p.share_flood)} of homes in a floodplain` },
+    { id: 'hazards', label: 'Bushfire or flood risk', hint: 'Remove suburbs where 80% or more of homes are bushfire-prone or in a mapped floodplain. Smaller shares lower the Climate resilience score instead.',
+      test: (p) => (p.share_bushfire ?? 0) >= 0.8 || (p.share_flood ?? 0) >= 0.8, why: (p) => (p.share_bushfire ?? 0) >= 0.8 ? `${F.pct(p.share_bushfire)} of homes bushfire-prone` : `${F.pct(p.share_flood)} of homes in a floodplain` },
     { id: 'infill', label: 'Heavy infill and apartments', hint: 'Remove suburbs where flats and apartments are over 25% of homes (2021 Census, rolled forward with apartments and townhouses approved since).',
       test: (p) => (p.flat_share_now ?? p.flat_share) != null && (p.flat_share_now ?? p.flat_share) > 0.25, why: (p) => `About ${F.pct(p.flat_share_now ?? p.flat_share)} of homes are flats or apartments` },
     { id: 'budget', label: 'Over my budget', hint: 'Remove suburbs whose median house price is above your maximum. Needs price data.',
       test: (p, prof) => p.median_house_price != null && p.median_house_price > prof.budgetMax, why: (p) => `Median house ${F.money(p.median_house_price)}` },
-    { id: 'minBlock', label: 'Small blocks', hint: 'Remove suburbs whose estimated typical house block is under your minimum.',
-      test: (p, prof) => p.est_block_m2 != null && p.est_block_m2 < prof.minBlockM2, why: (p) => `Typical block about ${F.m2(p.est_block_m2)}` },
+    { id: 'minBlock', label: 'Small blocks', hint: 'Remove suburbs whose estimated typical block is under your minimum land size (set under Homes for sale).',
+      test: (p, prof) => p.est_block_m2 != null && p.est_block_m2 < (prof.homes.minLand || 600), why: (p) => `Typical block about ${F.m2(p.est_block_m2)}` },
   ];
 
   const DEFAULT_PROFILE = {
-    v: 1,
+    v: 2,
     preset: 'young_family',
     weights: { ...PRESETS.young_family.w },
     sectors: { public: true, catholic: true, independent: true },
@@ -132,6 +132,7 @@
     fillMode: 'fill', // 'fill' = coloured suburbs, 'outline' = coloured outlines only (streets and roofs stay visible)
     layers: { stations: true, schools: false, forsale: true },
     homes: { minLand: 600, minBeds: 3, onlyPassing: true, needLand: false },
+    shortlist: [],
   };
 
   // ------------------------------------------------------------------ state
@@ -147,9 +148,15 @@
     try { p = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch (e) { p = null; }
     const base = JSON.parse(JSON.stringify(DEFAULT_PROFILE));
     base.workplaces = Object.entries(meta.workplaces || {}).map(([id, w]) => ({ id, label: w.label, lat: w.lat, lon: w.lon, custom: false }));
-    if (!p || p.v !== 1) return base;
+    if (!p || (p.v !== 1 && p.v !== 2)) return base;
+    if (p.v === 1) {
+      // version 2: block size became a strong factor in the Young family profile
+      if (p.preset === 'young_family') p.weights = { ...PRESETS.young_family.w };
+      p.v = 2;
+    }
     return { ...base, ...p, weights: { ...base.weights, ...p.weights }, sectors: { ...base.sectors, ...p.sectors },
       deal: { ...base.deal, ...p.deal }, layers: { ...base.layers, ...p.layers }, homes: { ...base.homes, ...p.homes },
+      shortlist: Array.isArray(p.shortlist) ? p.shortlist : [],
       workplaces: p.workplaces && p.workplaces.length ? p.workplaces : base.workplaces };
   }
   function saveProfile() {
@@ -209,9 +216,16 @@
       for (const cat of CATS) {
         let num = 0, den = 0;
         for (const m of metrics.filter((x) => x.cat === cat.id)) {
-          const q = pctile(m.id, p[m.id]);
-          if (q == null) continue;
-          const s = m.dir > 0 ? q : 1 - q;
+          let s;
+          if (m.id === 'est_block_m2' && p[m.id] != null) {
+            // full marks at or above your minimum land size, falling to zero at half of it
+            const t = prof.homes.minLand || 600;
+            s = Math.max(0, Math.min(1, (p[m.id] - t / 2) / (t / 2)));
+          } else {
+            const q = pctile(m.id, p[m.id]);
+            if (q == null) continue;
+            s = m.dir > 0 ? q : 1 - q;
+          }
           mres[`${cat.id}:${m.id}`] = s;
           num += s * m.w; den += m.w;
         }
@@ -393,6 +407,10 @@
     const outlineOnly = S.profile.fillMode === 'outline';
     const b = binOf(r?.rank);
     const col = b < 0 ? '#8f8b80' : BIN_COLORS[b];
+    if (!sel && isStarred(f.properties.sal_code)) {
+      const base = S.profile.fillMode === 'outline' ? { fillOpacity: 0 } : { fillColor: col, fillOpacity: sat ? 0.38 : 0.68 };
+      return { ...base, color: '#d4a017', weight: 3.5, opacity: 1, dashArray: null };
+    }
     if (outlineOnly) {
       // coloured boundary lines only, so streets and houses stay visible underneath
       return { color: sel ? (sat ? '#fff200' : '#111') : (b < 0 ? (sat ? '#d8d4ca' : '#8f8b80') : (sat && b >= 3 ? '#e8f3dc' : col)),
@@ -534,15 +552,13 @@
         <div class="row">
           <label class="field" style="flex:1">Maximum price
             <input type="number" inputmode="numeric" step="50000" min="200000" id="budget" value="${p.budgetMax}"></label>
-          <label class="field" style="flex:1">Minimum block (m²)
-            <input type="number" inputmode="numeric" step="50" min="100" id="minblock" value="${p.minBlockM2}"></label>
         </div>
       </div>
       <div class="section">
         <h3>Homes for sale</h3>
         ${S.listings ? `<p class="hint">${S.listings.count.toLocaleString('en-AU')} Perth houses for sale from Domain, updated ${esc(when(S.listings.generated))}. Showing homes up to your maximum price.</p>` : '<p class="hint">Live listings switch on once a free Domain API key is added.</p>'}
         <div class="row">
-          <label class="field" style="flex:1">Minimum land (m²)<input type="number" inputmode="numeric" step="50" min="0" id="h-land" value="${p.homes.minLand}"></label>
+          <label class="field" style="flex:1">Minimum land (m²)<input type="number" inputmode="numeric" step="50" min="0" id="h-land" value="${p.homes.minLand}"><small class="hint">Also sets the block size target</small></label>
           <label class="field" style="flex:1">Minimum bedrooms<input type="number" inputmode="numeric" step="1" min="0" max="8" id="h-beds" value="${p.homes.minBeds}"></label>
         </div>
         <label class="check"><input type="checkbox" id="h-pass" ${p.homes.onlyPassing ? 'checked' : ''}><span>Only in suburbs that pass my dealbreakers</span></label>
@@ -615,7 +631,7 @@
     } else if (t.id === 'io-load') {
       try {
         const obj = JSON.parse(decodeURIComponent(escape(atob($('#io-text').value.trim()))));
-        if (obj.v !== 1) throw new Error('bad');
+        if (obj.v !== 1 && obj.v !== 2) throw new Error('bad');
         S.profile = { ...S.profile, ...obj }; renderSettings(); update(); setBasemap(S.profile.basemap); syncOverlays();
       } catch (err) { $('#io-text').value = ''; $('#io-text').placeholder = 'That text isn’t a valid settings code. Copy it again and paste it here.'; }
     } else if (t.id === 'io-reset') {
@@ -690,9 +706,11 @@
     if (S.selected) { body.innerHTML = detailHTML(S.selected); return; }
     const tabs = `<div class="tabs" role="tablist">
         <button type="button" data-tab="rank" aria-pressed="${S.tab === 'rank'}">Ranking</button>
+        <button type="button" data-tab="short" aria-pressed="${S.tab === 'short'}">Shortlist${S.profile.shortlist.length ? ` (${S.profile.shortlist.length})` : ''}</button>
         ${S.listings ? `<button type="button" data-tab="homes" aria-pressed="${S.tab === 'homes'}">For sale (${S.homes.length})</button>` : ''}
         <button type="button" data-tab="data" aria-pressed="${S.tab === 'data'}">Sources</button></div>`;
     if (S.tab === 'data') { body.innerHTML = tabs + dataHTML(); return; }
+    if (S.tab === 'short') { body.innerHTML = tabs + compareHTML(); return; }
     if (S.tab === 'homes' && S.listings) {
       body.innerHTML = `${tabs}<p class="summary">${S.homes.length} houses for sale match your price, land and bedroom settings${S.profile.homes.onlyPassing ? ' in suburbs that pass your dealbreakers' : ''}, best-matching suburbs first. Listings from Domain, updated ${esc(when(S.listings.generated))}.</p>
         ${S.homes.slice(0, S.homesShown).map((l) => homeCardHTML(l)).join('')}
@@ -709,6 +727,53 @@
       <ul class="list">${rows.slice(0, limit).map(rowHTML).join('')}</ul>
       ${rows.length > limit ? `<p class="hint" style="margin-top:8px">Showing the first ${limit}. Type a name to find others.</p>` : ''}
       <p style="margin-top:12px"><button class="btn small" id="toggle-excl">${S.showExcluded ? 'Show ranked suburbs' : `Show removed suburbs (${S.excluded.length})`}</button></p>`;
+  }
+
+  const isStarred = (code) => S.profile.shortlist.includes(code);
+  function toggleStar(code) {
+    const l = S.profile.shortlist;
+    const i = l.indexOf(code);
+    if (i >= 0) l.splice(i, 1); else l.push(code);
+    saveProfile(); restyle(); renderResults();
+  }
+  function starBtn(code, big) {
+    const on = isStarred(code);
+    return `<button type="button" class="star${big ? ' big' : ''}" data-star="${code}" aria-pressed="${on}" aria-label="${on ? 'Remove from' : 'Add to'} shortlist">${on ? '★' : '☆'}</button>`;
+  }
+
+  function compareHTML() {
+    const codes = S.profile.shortlist.filter((c) => S.byCode.has(c));
+    if (!codes.length) return '<p class="hint" style="margin-top:8px">Tap ☆ next to any suburb to add it to your shortlist. Shortlisted suburbs are compared here side by side and outlined in gold on the map.</p>';
+    const cols = codes.map((c) => ({ c, p: S.byCode.get(c).properties, r: S.res.get(c) }));
+    const best = (vals, dir) => { const v = vals.filter((x) => x != null); if (!v.length) return null; return dir > 0 ? Math.max(...v) : Math.min(...v); };
+    const row = (label, get, fmt, dir) => {
+      const vals = cols.map(get);
+      const b = cols.length > 1 ? best(vals, dir) : null;
+      return `<tr><th scope="row">${esc(label)}</th>${vals.map((v) => `<td class="${b != null && v === b && dir ? 'win' : ''}">${v == null ? '—' : esc(fmt(v))}</td>`).join('')}</tr>`;
+    };
+    const commute = (p, i) => { const c = commuteTimes(p)[i]; return c ? c.peak : null; };
+    return `<p class="summary">Comparing ${cols.length} shortlisted suburb${cols.length > 1 ? 's' : ''}. Best in each row is highlighted.</p>
+      <div class="cmp-wrap"><table class="cmp">
+        <thead><tr><th></th>${cols.map(({ c, p }) => `<th scope="col"><button type="button" class="linkish" data-sal="${c}">${esc(p.name)}</button> ${starBtn(c)}</th>`).join('')}</tr></thead>
+        <tbody>
+          ${row('Match score', (x) => x.r.score == null ? null : Math.round(x.r.score), (v) => String(v), 1)}
+          ${row('Rank', (x) => x.r.rank ?? null, (v) => `${v} of ${S.ranked.length}`, -1)}
+          ${cols.some((x) => x.r.reasons.length) ? `<tr><th scope="row">Removed by</th>${cols.map((x) => `<td class="na">${esc(x.r.reasons[0] || '')}</td>`).join('')}</tr>` : ''}
+          ${CATS.map((cat) => row(cat.label, (x) => x.r.cats[cat.id] == null ? null : Math.round(x.r.cats[cat.id]), (v) => String(v), 1)).join('')}
+          <tr class="sep"><th colspan="${cols.length + 1}">Key facts</th></tr>
+          ${row('Median house price', (x) => x.p.median_house_price ?? null, F.money, -1)}
+          ${row('Typical block', (x) => x.p.est_block_m2 ?? null, F.m2, 1)}
+          ${S.profile.workplaces.map((w, i) => row(`Peak drive to W${i + 1}`, (x) => commute(x.p, i), F.min, -1)).join('')}
+          ${row('Nearest train station', (x) => x.p.dist_station_m ?? null, F.dist, -1)}
+          ${row('Nearest ocean beach', (x) => x.p.dist_beach_m ?? null, F.dist, -1)}
+          ${row('Homes in quiet spots', (x) => x.p.quiet_share ?? null, F.pct, 1)}
+          ${row('Public primary ICSEA', (x) => x.p.icsea_public_primary ?? null, F.num, 1)}
+          ${row('Public high school ICSEA', (x) => x.p.icsea_public_secondary ?? null, F.num, 1)}
+          ${row('Median taxable income', (x) => x.p.median_taxable_income ?? null, F.money, 1)}
+          ${row('Population growth', (x) => x.p.pop_growth_pa ?? null, F.pctpa, 1)}
+          ${row('Bushfire-prone homes', (x) => x.p.share_bushfire ?? null, F.pct, -1)}
+          ${row('Floodplain homes', (x) => x.p.share_flood ?? null, F.pct, -1)}
+        </tbody></table></div>`;
   }
 
   function removedBreakdown() {
@@ -730,8 +795,8 @@
     if (c.length) bits.push(`${Math.round(Math.max(...c.map((x) => x.peak)))} min commute`);
     if (p.est_block_m2 != null) bits.push(`~${F.m2(p.est_block_m2)} blocks`);
     const sub = r.reasons.length ? `Removed: ${r.reasons[0]}` : `${p.lga}${bits.length ? ' · ' + bits.join(' · ') : ''}`;
-    return `<li class="${r.reasons.length ? 'excluded' : ''}"><button type="button" data-sal="${p.sal_code}">
-      <span class="rank">${r.rank ?? '–'}</span><span class="nm">${esc(p.name)}</span>
+    return `<li class="${r.reasons.length ? 'excluded' : ''}">${starBtn(p.sal_code)}<button type="button" data-sal="${p.sal_code}">
+      <span class="rank"></span><span class="nm">${r.rank ? `<span class="rk">${r.rank}.</span> ` : ''}${esc(p.name)}</span>
       <span class="score-pill" style="${pillStyle(r.rank)}">${r.score == null ? '–' : Math.round(r.score)}</span>
       <span class="sub">${esc(sub)}</span></button></li>`;
   }
@@ -763,7 +828,7 @@
     const sv = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${p.rep_lat},${p.rep_lon}`;
     const gm = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name + ' WA ' + (p.postcode || ''))}`;
     return `<button type="button" class="back" id="back">‹ All suburbs</button>
-      <div class="detail-head"><div><h2>${esc(p.name)}</h2><div class="meta">${esc(p.lga)}${p.postcode ? ' · ' + esc(p.postcode) : ''}${p.population ? ` · ${F.num(p.population)} residents` : ''}</div></div>
+      <div class="detail-head"><div><h2>${esc(p.name)} ${starBtn(code, true)}</h2><div class="meta">${esc(p.lga)}${p.postcode ? ' · ' + esc(p.postcode) : ''}${p.population ? ` · ${F.num(p.population)} residents` : ''}</div></div>
         <div class="big-score" style="color:${r.rank ? BIN_COLORS[Math.min(binOf(r.rank), 1)] : '#8b9088'}">${r.score == null ? '–' : Math.round(r.score)}<small>${r.rank ? `Rank ${r.rank} of ${S.ranked.length}` : 'Not ranked'}</small></div></div>
       ${flags.join('')}
       ${(() => {
@@ -958,6 +1023,7 @@
     const rb = $('#results-body');
     rb.addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.star) { toggleStar(b.dataset.star); return; }
       if (b.dataset.home) showHome(b.dataset.home);
       else if (b.id === 'more-homes') { S.homesShown += 40; renderResults(); }
       else if (b.dataset.sal) select(b.dataset.sal);
