@@ -13,6 +13,7 @@ import traceback
 
 import geopandas as gpd
 import numpy as np
+from scipy.spatial import cKDTree
 import pandas as pd
 
 import compute as K
@@ -238,6 +239,18 @@ def main():
         except ImportError:
             import scsa
         try:
+            fees = json.load(open(os.path.join(os.path.dirname(__file__), "school_fees.json")))
+            fidx = {scsa.norm(n): (y12, y7) for n, y12, y7 in fees["fees"]}
+            nfee = 0
+            for r_ in recs:
+                if (r_.get("type") or "") != "Primary" and scsa.norm(r_["name"]) in fidx:
+                    r_["fee_y12"], r_["fee_y7"] = fidx[scsa.norm(r_["name"])]
+                    nfee += 1
+            META["sources"]["school_fees"] = {"ok": True, "as_of": str(fees["year"]), "label": fees["source"],
+                                              "url": fees["url"], "matched": nfee}
+        except Exception as e:  # noqa: BLE001
+            print("fees match failed:", e)
+        try:
             hits, top = scsa.match(recs)
             for i, c in hits.items():
                 recs[i]["top_courses"] = c
@@ -259,6 +272,40 @@ def main():
             print("SCSA match failed:", e)
         json.dump({"as_of": sch.attrs.get("year", ""), "schools": recs},
                   open(os.path.join(args.out, "schools.json"), "w"), separators=(",", ":"))
+
+    # --- childcare (ACECQA national register: long day care, kindy, before/after school care)
+    try:
+        from . import childcare as CC
+    except ImportError:
+        import childcare as CC
+    svc = step("childcare", CC.load, label="ACECQA register of approved childcare services (ratings, places)")
+    if svc is not None:
+        try:
+            reps = {str(n).upper(): (la, lo) for n, la, lo in zip(sal["name"], sal["rep_lat"], sal["rep_lon"])}
+            osm_cc = []
+            if pois is not None:
+                cc = pois[pois.kind == "childcare"]
+                osm_cc = list(zip(cc["name"], cc["lat"], cc["lon"]))
+            placed = CC.place(svc, reps, osm_cc, C.BBOX)
+            json.dump({"as_of": TODAY, "services": [CC.slim(x) for x in placed]},
+                      open(os.path.join(args.out, "childcare.json"), "w"), separators=(",", ":"))
+            ldc = [x for x in placed if x["ldc"] and not x["approx"]]
+            if ldc:
+                g = gpd.GeoSeries(gpd.points_from_xy([x["lon"] for x in ldc], [x["lat"] for x in ldc]), crs=4326).to_crs(C.METRIC_CRS)
+                tree = cKDTree(np.c_[g.x, g.y])
+                places = np.array([x["places"] for x in ldc], float)
+                good = np.array([CC.RATING.get(x["rating"], -1) >= 2 for x in ldc])
+                near = tree.query_ball_point(homes.xy, 2000)
+                homes.metrics["ldc_places_2km"] = np.array([places[n].sum() for n in near])
+                specs["ldc_places_2km"] = ("ldc_places_2km", "mean")
+                if good.any():
+                    d, _ = cKDTree(np.c_[g.x, g.y][good]).query(homes.xy, k=1)
+                    homes.metrics["d_ldc_good"] = d
+                    specs["dist_good_ldc_m"] = ("d_ldc_good", "median")
+            META["sources"]["childcare"]["count"] = len(placed)
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            META["sources"]["childcare"].update(ok=False, error=str(e)[:300])
 
     # --- hazards
     for name, fn, label, key, out in [
