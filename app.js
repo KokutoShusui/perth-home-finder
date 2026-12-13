@@ -134,6 +134,8 @@
     homes: { minLand: 600, minBeds: 3, onlyPassing: true, needLand: false },
     shortlist: [],
     addresses: [],
+    notes: {},
+    areas: {},
   };
 
   // ------------------------------------------------------------------ state
@@ -159,6 +161,8 @@
       deal: { ...base.deal, ...p.deal }, layers: { ...base.layers, ...p.layers }, homes: { ...base.homes, ...p.homes },
       shortlist: Array.isArray(p.shortlist) ? p.shortlist : [],
       addresses: Array.isArray(p.addresses) ? p.addresses : [],
+      notes: p.notes && typeof p.notes === 'object' ? p.notes : {},
+      areas: p.areas && typeof p.areas === 'object' ? p.areas : {},
       workplaces: p.workplaces && p.workplaces.length ? p.workplaces : base.workplaces };
   }
   function saveProfile() {
@@ -246,6 +250,8 @@
       const p = f.properties;
       const r = scoreProps(p);
       r.reasons = DEALBREAKERS.filter((d) => prof.deal[d.id] && d.test(p, prof)).map((d) => d.why(p));
+      const wantAreas = AREA_TYPES.filter((x) => prof.areas && prof.areas[x.id]);
+      if (wantAreas.length && !wantAreas.some((x) => x.test(p))) r.reasons.push(`Not ${wantAreas.map((x) => x.label.toLowerCase()).join(' or ')}`);
       S.res.set(p.sal_code, r);
     }
     const ok = S.feats.filter((f) => !S.res.get(f.properties.sal_code).reasons.length && S.res.get(f.properties.sal_code).score != null);
@@ -532,54 +538,54 @@
   }
 
   // ------------------------------------------------------------------ settings panel
+  const AREA_TYPES = [
+    { id: 'coastal', label: 'Coastal', hint: 'most homes within 3 km of the ocean', test: (p) => p.dist_beach_m != null && p.dist_beach_m <= 3000 },
+    { id: 'river', label: 'Riverside', hint: 'most homes within 1.5 km of the Swan or Canning', test: (p) => p.dist_river_m != null && p.dist_river_m <= 1500 },
+    { id: 'inner', label: 'Established inner', hint: 'within about 20 minutes’ drive of the CBD (off-peak)', test: (p) => p.drive_cbd_min != null && p.drive_cbd_min <= 20 },
+  ];
+  const groupOpen = (id, dflt) => (S.openGroups && id in S.openGroups ? S.openGroups[id] : dflt);
+  const group = (id, title, dflt, body, sub) => `<details class="group" data-group="${id}" ${groupOpen(id, dflt) ? 'open' : ''}>
+      <summary><span>${title}</span>${sub ? `<small>${sub}</small>` : ''}</summary><div class="group-body">${body}</div></details>`;
+
   function renderSettings() {
     const p = S.profile;
     const total = Object.values(p.weights).reduce((a, b) => a + b, 0) || 1;
     const hasPrice = S.feats.some((f) => f.properties.median_house_price != null);
+    const areas = p.areas || {};
+    const areaSel = AREA_TYPES.filter((x) => areas[x.id]).map((x) => x.label.toLowerCase());
+    const top = CATS.slice().sort((x, y) => (p.weights[y.id] || 0) - (p.weights[x.id] || 0)).slice(0, 3).map((c) => c.label.toLowerCase());
     $('#settings-body').innerHTML = `
-      <div class="section">
-        <h3>Start from a profile</h3>
+      ${group('must', 'Must-haves', true, `
+        <div class="row">
+          <label class="field" style="flex:1">Maximum price
+            <input type="number" inputmode="numeric" step="50000" min="200000" id="budget" value="${p.budgetMax}"></label>
+          <label class="field" style="flex:1">Minimum land (m²)<input type="number" inputmode="numeric" step="50" min="0" id="h-land" value="${p.homes.minLand}"></label>
+          <label class="field" style="flex:0 0 92px">Bedrooms<input type="number" inputmode="numeric" step="1" min="0" max="8" id="h-beds" value="${p.homes.minBeds}"></label>
+        </div>
+        <p class="hint">Minimum land also sets the block size target: full marks at or above it.${!hasPrice ? ' Prices aren’t connected yet, so the maximum price only filters homes for sale.' : ''}</p>
+        <h4>Only show these kinds of area</h4>
+        <div class="preset-row">${AREA_TYPES.map((x) => `<button type="button" data-area="${x.id}" aria-pressed="${!!areas[x.id]}" title="${esc(x.hint)}">${x.label}</button>`).join('')}</div>
+        <p class="hint">${areaSel.length ? `Showing suburbs that are ${areaSel.join(' or ')}. ` : 'Pick any to narrow the map; leave all off to see everywhere. '}${AREA_TYPES.map((x) => `${x.label}: ${x.hint}.`).join(' ')}</p>
+        <h4>Dealbreakers</h4>
+        ${DEALBREAKERS.map((d) => `
+          <label class="check"><input type="checkbox" data-deal="${d.id}" ${p.deal[d.id] ? 'checked' : ''}>
+            <span>${d.label}<small>${esc(d.hint)}${d.id === 'budget' && !hasPrice ? ' <b>Needs price data, which isn’t connected yet.</b>' : ''}</small></span></label>`).join('')}
+      `, [F.money(p.budgetMax), `${p.homes.minLand} m²+`, `${p.homes.minBeds}+ bed`, ...areaSel].join(' · '))}
+      ${group('weights', 'What matters most', true, `
         <div class="preset-row">${Object.entries(PRESETS).map(([id, pr]) =>
           `<button type="button" data-preset="${id}" aria-pressed="${p.preset === id}">${pr.label}</button>`).join('')}</div>
-        <p class="hint">Then adjust how much each factor matters. Weights always add up to 100%.</p>
-      </div>
-      <div class="section" id="weights">
-        <h3>How much each factor matters</h3>
+        <p class="hint">Start from a profile, then adjust. Weights always add up to 100%.</p>
         ${CATS.map((c) => `
           <div class="weight">
             <label for="w-${c.id}" title="${esc(c.note)}">${c.label}</label>
             <output class="pct" id="o-${c.id}">${Math.round((p.weights[c.id] / total) * 100)}%</output>
-            <input id="w-${c.id}" type="range" min="0" max="40" step="1" value="${p.weights[c.id]}" data-weight="${c.id}" aria-describedby="n-${c.id}">
-          </div>`).join('')}
-      </div>
-      <div class="section">
-        <h3>School sectors to consider</h3>
+            <input id="w-${c.id}" type="range" min="0" max="40" step="1" value="${p.weights[c.id]}" data-weight="${c.id}">
+          </div>`).join('')}`, `Top: ${top.join(', ')}`)}
+      ${group('schools', 'Schools', false, `
         ${[['public', 'Public'], ['catholic', 'Catholic'], ['independent', 'Independent (private)']].map(([id, l]) =>
-          `<label class="check"><input type="checkbox" data-sector="${id}" ${p.sectors[id] ? 'checked' : ''}> ${l}</label>`).join('')}
-      </div>
-      <div class="section">
-        <h3>Dealbreakers</h3>
-        <p class="hint">These remove suburbs completely instead of lowering their score.</p>
-        ${DEALBREAKERS.map((d) => `
-          <label class="check"><input type="checkbox" data-deal="${d.id}" ${p.deal[d.id] ? 'checked' : ''}>
-            <span>${d.label}<small>${esc(d.hint)}${d.id === 'budget' && !hasPrice ? ' <b>Price data isn’t connected yet, so this has no effect.</b>' : ''}</small></span></label>`).join('')}
-        <div class="row">
-          <label class="field" style="flex:1">Maximum price
-            <input type="number" inputmode="numeric" step="50000" min="200000" id="budget" value="${p.budgetMax}"></label>
-        </div>
-      </div>
-      <div class="section">
-        <h3>Homes for sale</h3>
-        ${S.listings ? `<p class="hint">${S.listings.count.toLocaleString('en-AU')} Perth houses for sale from Domain, updated ${esc(when(S.listings.generated))}. Showing homes up to your maximum price.</p>` : '<p class="hint">Live listings switch on once a free Domain API key is added.</p>'}
-        <div class="row">
-          <label class="field" style="flex:1">Minimum land (m²)<input type="number" inputmode="numeric" step="50" min="0" id="h-land" value="${p.homes.minLand}"><small class="hint">Also sets the block size target</small></label>
-          <label class="field" style="flex:1">Minimum bedrooms<input type="number" inputmode="numeric" step="1" min="0" max="8" id="h-beds" value="${p.homes.minBeds}"></label>
-        </div>
-        <label class="check"><input type="checkbox" id="h-pass" ${p.homes.onlyPassing ? 'checked' : ''}><span>Only in suburbs that pass my dealbreakers</span></label>
-        <label class="check"><input type="checkbox" id="h-needland" ${p.homes.needLand ? 'checked' : ''}><span>Hide listings that don’t state a land size</span></label>
-      </div>
-      <div class="section">
-        <h3>Workplaces</h3>
+          `<label class="check"><input type="checkbox" data-sector="${id}" ${p.sectors[id] ? 'checked' : ''}> ${l}</label>`).join('')}`,
+        ['public', 'catholic', 'independent'].filter((x) => p.sectors[x]).join(', '))}
+      ${group('work', 'Workplaces and commute', false, `
         <p class="hint">Commutes use the slower of your workplaces, so neither of you ends up with a long trip.</p>
         ${p.workplaces.map((w, i) => `
           <div class="workplace"><div><b>W${i + 1}</b> ${esc(w.label)}<br><small>${w.custom ? (p.customTimes[w.id] ? 'Drive times calculated' : 'Drive times not calculated yet') : 'Built-in drive times'}</small></div>
@@ -589,14 +595,16 @@
           <label for="peak">Peak-hour traffic factor</label><output id="o-peak">×${p.peakFactor.toFixed(2)}</output>
           <input id="peak" type="range" min="1" max="2" step="0.05" value="${p.peakFactor}">
         </div>
-        <p class="hint">Drive times come from OpenStreetMap routing without traffic. The factor scales them to an estimated peak-hour time.</p>
-      </div>
-      <div class="section">
-        <h3>Save or move your settings</h3>
-        <p class="hint">Your settings are saved on this device automatically. To use them on another device, copy them here and paste them there.</p>
-        <div class="row" style="margin:8px 0"><button class="btn small" id="io-copy">Copy settings</button><button class="btn small" id="io-load">Paste settings</button><button class="btn small" id="io-reset">Start over</button></div>
-        <textarea class="profile-io" id="io-text" placeholder="Paste copied settings here, then press Paste settings" aria-label="Settings text"></textarea>
-      </div>`;
+        <p class="hint">Drive times come from OpenStreetMap routing without traffic. The factor scales them to an estimated peak-hour time.</p>`,
+        p.workplaces.map((w, i) => `W${i + 1} ${w.label.split(/[,/]/)[0]}`).join(' · '))}
+      ${group('homes', 'Homes for sale', false, `
+        ${S.listings ? `<p class="hint">${S.listings.count.toLocaleString('en-AU')} Perth houses for sale from Domain, updated ${esc(when(S.listings.generated))}.</p>` : '<p class="hint">Live listings switch on once a free Domain API key is added. Until then, each suburb page links to current listings on Domain, realestate.com.au and REIWA.</p>'}
+        <label class="check"><input type="checkbox" id="h-pass" ${p.homes.onlyPassing ? 'checked' : ''}><span>Only in suburbs that pass my must-haves</span></label>
+        <label class="check"><input type="checkbox" id="h-needland" ${p.homes.needLand ? 'checked' : ''}><span>Hide listings that don’t state a land size</span></label>`, S.listings ? 'Live from Domain' : 'Not connected')}
+      ${group('share', 'Share with your partner', false, `
+        <p class="hint">Settings, shortlist, saved addresses and notes are saved on this device. Send them to your partner's phone as a link; opening it asks before replacing anything.</p>
+        <div class="row" style="margin:8px 0"><button class="btn small primary" id="io-share">Share my setup</button><button class="btn small" id="io-copy">Copy as code</button><button class="btn small" id="io-load">Paste code</button><button class="btn small" id="io-reset">Start over</button></div>
+        <textarea class="profile-io" id="io-text" placeholder="Paste a copied settings code here, then press Paste code" aria-label="Settings text"></textarea>`)}`;
   }
 
   function onSettingsInput(e) {
@@ -625,6 +633,11 @@
   function onSettingsClick(e) {
     const t = e.target.closest('button'); if (!t) return;
     const p = S.profile;
+    if (t.dataset.area) {
+      p.areas = p.areas || {};
+      p.areas[t.dataset.area] = !p.areas[t.dataset.area];
+      renderSettings(); update(); return;
+    }
     if (t.dataset.preset) {
       p.preset = t.dataset.preset; p.weights = { ...PRESETS[p.preset].w }; renderSettings(); update();
     } else if (t.dataset.wpMove != null) {
@@ -638,6 +651,8 @@
     } else if (t.id === 'wp-reset') {
       p.workplaces = Object.entries(S.meta.workplaces || {}).map(([id, w]) => ({ id, label: w.label, lat: w.lat, lon: w.lon, custom: false }));
       p.customTimes = {}; renderSettings(); update(); drawWorkplaces();
+    } else if (t.id === 'io-share') {
+      shareSetup(t);
     } else if (t.id === 'io-copy') {
       const txt = btoa(unescape(encodeURIComponent(JSON.stringify(p))));
       $('#io-text').value = txt;
@@ -717,6 +732,7 @@
   // ------------------------------------------------------------------ results panel
   function renderResults() {
     const body = $('#results-body');
+    if (S.incoming) { body.innerHTML = sharedBannerHTML(); return; }
     if (S.addr) { body.innerHTML = addressHTML(); return; }
     if (S.selected) { body.innerHTML = detailHTML(S.selected); return; }
     const tabs = `<div class="tabs" role="tablist">
@@ -788,6 +804,7 @@
           ${row('Population growth', (x) => x.p.pop_growth_pa ?? null, F.pctpa, 1)}
           ${row('Bushfire-prone homes', (x) => x.p.share_bushfire ?? null, F.pct, -1)}
           ${row('Floodplain homes', (x) => x.p.share_flood ?? null, F.pct, -1)}
+          <tr><th scope="row">Your notes</th>${cols.map((x) => `<td class="notecell">${esc(S.profile.notes[noteKey.suburb(x.c)] || '')}</td>`).join('')}</tr>
         </tbody></table></div>`;
   }
 
@@ -819,12 +836,74 @@
     <p class="hint">ICSEA measures students' socio-educational advantage (average 1,000). NAPLAN results and finances are on each school's My School page. WA doesn't publish public school intake zones as open data, and the nearest school isn't always the intake school, so check each school's intake area before you buy.</p>`;
   }
 
+  // ---- share setup with a partner (link carries settings, shortlist, saved addresses and notes)
+  const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const unb64url = (str) => Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  async function packSetup() {
+    const { customTimes, ...rest } = S.profile;
+    const raw = new TextEncoder().encode(JSON.stringify(rest));
+    if (window.CompressionStream) {
+      const buf = await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();
+      return `z${b64url(new Uint8Array(buf))}`;
+    }
+    return `p${b64url(raw)}`;
+  }
+  async function unpackSetup(code) {
+    const bytes = unb64url(code.slice(1));
+    let raw = bytes;
+    if (code[0] === 'z') raw = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    const obj = JSON.parse(new TextDecoder().decode(raw));
+    if (obj.v !== 1 && obj.v !== 2) throw new Error('not a setup');
+    return obj;
+  }
+  async function shareSetup(btn) {
+    const url = `${location.origin}${location.pathname}#setup=${await packSetup()}`;
+    try {
+      if (navigator.share) { await navigator.share({ title: 'Our Perth Home Finder setup', text: 'Open this to load my shortlist and settings', url }); return; }
+    } catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(url); btn.textContent = 'Link copied'; } catch (e) { $('#io-text').value = url; btn.textContent = 'Copy the link below'; }
+  }
+  function sharedBannerHTML() {
+    const x = S.incoming; if (!x) return '';
+    const ns = (x.shortlist || []).length, na = (x.addresses || []).length, nn = Object.keys(x.notes || {}).length;
+    return `<div class="incoming"><b>Shared setup received</b><p>${ns} shortlisted suburb${ns === 1 ? '' : 's'}, ${na} saved address${na === 1 ? '' : 'es'}, ${nn} note${nn === 1 ? '' : 's'}${x.preset ? `, profile: ${esc(PRESETS[x.preset]?.label || x.preset)}` : ''}.</p>
+      <div class="row"><button class="btn small primary" id="in-merge">Add to mine</button><button class="btn small" id="in-replace">Replace mine</button><button class="btn small" id="in-ignore">Ignore</button></div>
+      <p class="hint">“Add to mine” keeps your settings and adds their shortlist, addresses and notes.</p></div>`;
+  }
+  function takeIncoming(mode) {
+    const x = S.incoming; S.incoming = null;
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
+    if (!x || mode === 'ignore') { renderResults(); return; }
+    const p = S.profile;
+    if (mode === 'replace') {
+      S.profile = { ...p, ...x, customTimes: p.customTimes, v: 2 };
+    } else {
+      p.shortlist = [...new Set([...p.shortlist, ...(x.shortlist || [])])];
+      const key = (a) => `${a.lat},${a.lon}`;
+      const have = new Set(p.addresses.map(key));
+      p.addresses = [...p.addresses, ...(x.addresses || []).filter((a) => !have.has(key(a)))];
+      for (const [k, v] of Object.entries(x.notes || {})) {
+        if (!v) continue;
+        p.notes[k] = p.notes[k] && p.notes[k] !== v ? `${p.notes[k]}\n— Partner: ${v}` : v;
+      }
+    }
+    saveProfile(); renderSettings(); update(); setBasemap(S.profile.basemap); syncOverlays();
+    S.profile.workplaces.filter((w) => w.custom && !S.profile.customTimes[w.id]).forEach((w) => computeCustomTimes(w));
+  }
+
+  // ---- notes on suburbs and addresses
+  const noteKey = { suburb: (code) => `s:${code}`, addr: (lat, lon) => `a:${lat},${lon}` };
+  function noteHTML(key, label) {
+    return `<label class="field note"><span>${esc(label)}</span><textarea data-note="${esc(key)}" rows="2" placeholder="e.g. visited Saturday, street felt quiet, big gum trees">${esc(S.profile.notes[key] || '')}</textarea></label>`;
+  }
+
   function removedBreakdown() {
     const n = {};
     for (const f of S.excluded) {
       const p = f.properties;
       const d = DEALBREAKERS.find((x) => S.profile.deal[x.id] && x.test(p, S.profile));
-      const k = d ? d.label.toLowerCase() : 'no data';
+      const r = S.res.get(p.sal_code);
+      const k = d ? d.label.toLowerCase() : (r.reasons[0] && r.reasons[0].startsWith('Not ') ? 'outside your preferred areas' : 'no data');
       n[k] = (n[k] || 0) + 1;
     }
     return Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${v} ${k}`).join(', ');
@@ -891,6 +970,7 @@
       <div class="facts">${facts.map(([v, l]) => v === '__reiwa__'
         ? `<a class="fact" href="https://reiwa.com.au/suburb/${p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}/" target="_blank" rel="noopener"><b>Check price ↗</b><span>${esc(l)}</span></a>`
         : `<div class="fact"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('')}</div>
+      ${noteHTML(noteKey.suburb(code), 'Your notes on this suburb')}
       <h3>Score by factor</h3>
       ${CATS.map((cat) => {
         const v = r.cats[cat.id], w = prof.weights[cat.id] || 0;
@@ -1310,6 +1390,7 @@ out geom tags;`;
         <div class="fact"><b>${a.noise < 0.2 ? 'Quiet' : a.noise < 0.6 ? 'Some noise' : 'Noisy'}</b><span>Traffic and activity noise (score ${a.noise.toFixed(2)})</span></div>
         <div class="fact"><b>${park ? (park.d === 0 ? 'In a park' : F.dist(park.d)) : '—'}</b><span>Nearest park${park?.name ? `: ${esc(park.name)}` : ''}</span></div>
       </div>
+      ${noteHTML(noteKey.addr(A.lat, A.lon), 'Your notes on this address')}
       <h3>Noise and traffic sources</h3>
       <table class="tbl"><tbody>${noiseRows}</tbody></table>
       <p class="hint">Distances are to the nearest edge of each road, rail line or area. Coloured lines on the map show the closest ones.</p>
@@ -1369,6 +1450,7 @@ out geom tags;`;
         ${row('Supermarket', (x) => F.dist(x.supermarket))}
         ${row('Hazards', (x) => esc(x.hazards || 'None found'))}
         ${row('Checked', (x) => esc(x.saved))}
+        ${row('Your notes', (x) => `<span class="notecell">${esc(S.profile.notes[noteKey.addr(x.lat, x.lon)] || '')}</span>`)}
       </tbody></table></div><p class="hint">Scores were worked out with your settings on the day you saved them. Tap an address to check it again.</p>`;
   }
 
@@ -1431,6 +1513,10 @@ out geom tags;`;
 
   function wire() {
     const sb = $('#settings-body');
+    sb.addEventListener('toggle', (e) => {
+      const d = e.target.closest && e.target.closest('details[data-group]');
+      if (d) { S.openGroups = S.openGroups || {}; S.openGroups[d.dataset.group] = d.open; }
+    }, true);
     sb.addEventListener('input', onSettingsInput);
     sb.addEventListener('change', onSettingsChange);
     sb.addEventListener('click', onSettingsClick);
@@ -1446,6 +1532,9 @@ out geom tags;`;
     const rb = $('#results-body');
     rb.addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
+      if (b.id === 'in-merge') { takeIncoming('merge'); return; }
+      if (b.id === 'in-replace') { takeIncoming('replace'); return; }
+      if (b.id === 'in-ignore') { takeIncoming('ignore'); return; }
       if (b.dataset.star) { toggleStar(b.dataset.star); return; }
       if (b.id === 'addr-close') { S.selected = S.addr.prev || null; S.addr = null; if (addrLayer) map.removeLayer(addrLayer); renderResults(); restyle(); return; }
       if (b.id === 'addr-save') { saveAddress(); return; }
@@ -1466,6 +1555,12 @@ out geom tags;`;
       }
     });
     rb.addEventListener('input', (e) => {
+      if (e.target.dataset && e.target.dataset.note) {
+        const k = e.target.dataset.note, v = e.target.value.trim();
+        if (v) S.profile.notes[k] = v; else delete S.profile.notes[k];
+        clearTimeout(S.noteTimer); S.noteTimer = setTimeout(saveProfile, 400);
+        return;
+      }
       if (e.target.id === 'filter') {
         S.filter = e.target.value; const pos = e.target.selectionStart;
         renderResults(); const fi = $('#filter'); fi.focus(); fi.setSelectionRange(pos, pos);
@@ -1509,6 +1604,11 @@ out geom tags;`;
       $('#loading').classList.add('hidden');
       const h = location.hash.match(/^#s(\d+)$/);
       if (h && S.byCode.has(h[1])) select(h[1]);
+      const sh = location.hash.match(/^#setup=([zp][A-Za-z0-9_-]+)$/);
+      if (sh) {
+        try { S.incoming = await unpackSetup(sh[1]); renderResults(); setSheet('half'); }
+        catch (e) { console.warn('bad shared setup', e); }
+      }
     } catch (e) {
       console.error(e);
       $('#loading').innerHTML = '<p style="max-width:320px;text-align:center">The suburb data hasn’t been built yet, or couldn’t load. If you just set this up, the first data refresh takes about 20 minutes.</p>';
