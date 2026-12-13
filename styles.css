@@ -242,6 +242,7 @@ a.fact b { color: var(--accent); }
   #layers-btn { display: inline-flex; }
   #map-controls { flex-direction: column; align-items: flex-start; right: auto; }
   #map-controls > .seg, #map-controls > .chips { display: none; }
+  #map-controls.open > #road-chips { display: flex; }
   #map-controls.open > .seg, #map-controls.open > .chips { display: inline-flex; }
   #results { transform: translateY(calc(92dvh - 215px)); }
   #legend { bottom: 226px; }
@@ -341,3 +342,11 @@ details.group > summary small { color: var(--muted); font-size: 12.5px; }
 .grid2 label { display: block; font-size: 12.5px; margin-bottom: 3px; }
 .grid2 input, .grid2 select { width: 100%; box-sizing: border-box; }
 @media print { .pathway select, .pathway .chips { display: none; } .pathway .howcalc ul { display: block; } }
+
+/* ---- road layer toggles */
+#road-chips { align-items: center; }
+#road-chips .lbl { font-size: 12px; font-weight: 600; color: var(--muted, #555); background: var(--surface); padding: 3px 8px; border-radius: 10px; }
+.chip.road i { display: inline-block; width: 14px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+.chip.road[aria-pressed="false"] i { opacity: 0.45; }
+.legend-road { display: flex; align-items: center; gap: 6px; font-size: 11.5px; margin-top: 4px; }
+.legend-road i { display: inline-block; width: 18px; border-radius: 2px; }

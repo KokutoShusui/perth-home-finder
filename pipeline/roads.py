@@ -73,11 +73,14 @@ def mrwa_slip():
         if s.get("type") != "MapServer":
             continue
         nm = s["name"].split("/")[-1]
-        if not re.search(r"transport|road", nm, re.I) or nm.endswith(("_WFS", "_FS")):
+        if nm.endswith(("_WFS", "_FS")):
             continue
-        info = get(f"{C.SLIP}/{nm}/MapServer", params={"f": "json"}, tries=2, timeout=60).json()
+        try:
+            info = get(f"{C.SLIP}/{nm}/MapServer", params={"f": "json"}, tries=1, timeout=45).json()
+        except Exception:  # noqa: BLE001
+            continue
         for lyr in info.get("layers", []):
-            if re.search(r"road hierarchy", lyr["name"], re.I) and not lyr.get("subLayerIds"):
+            if re.search(r"road hierarchy|hierarchy.*mrwa|mrwa.*hierarchy", lyr["name"], re.I) and not lyr.get("subLayerIds"):
                 url = f"{C.SLIP}/{nm}/MapServer/{lyr['id']}"
                 g = arcgis_query(url, bbox=C.BBOX, max_offset=0.00005, page=2000)
                 return _from_frame(g, f"Main Roads WA road hierarchy (via SLIP: {lyr['name']})")

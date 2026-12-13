@@ -137,7 +137,7 @@
     customTimes: {},
     basemap: 'map',
     fillMode: 'fill', // 'fill' = coloured suburbs, 'outline' = coloured outlines only (streets and roofs stay visible)
-    layers: { stations: true, schools: false, forsale: true },
+    layers: { stations: true, schools: false, forsale: true, roads: { hwy: false, art: false, art2: false, loc: false } },
     homes: { minLand: 600, minBeds: 3, onlyPassing: true, needLand: false },
     shortlist: [],
     addresses: [],
@@ -167,7 +167,7 @@
       p.v = 2;
     }
     return { ...base, ...p, weights: { ...base.weights, ...p.weights }, sectors: { ...base.sectors, ...p.sectors },
-      deal: { ...base.deal, ...p.deal }, layers: { ...base.layers, ...p.layers }, homes: { ...base.homes, ...p.homes },
+      deal: { ...base.deal, ...p.deal }, layers: { ...base.layers, ...p.layers, roads: { ...base.layers.roads, ...(p.layers?.roads || {}) } }, homes: { ...base.homes, ...p.homes },
       shortlist: Array.isArray(p.shortlist) ? p.shortlist : [],
       addresses: Array.isArray(p.addresses) ? p.addresses : [],
       notes: p.notes && typeof p.notes === 'object' ? p.notes : {},
@@ -419,7 +419,8 @@
       map.getContainer().classList.toggle('sat', S.profile.basemap !== 'map');
     };
     let lastZin = map.getZoom() >= 12;
-    map.on('zoomend', () => { syncLabels(); const z = map.getZoom() >= 12; if (z !== lastZin) { lastZin = z; syncOverlays(); } });
+    map.on('zoomend', () => { if (roadLayer) roadLayer.setStyle((f) => ({ weight: roadWeight(f.properties.c) }));
+      syncLabels(); const z = map.getZoom() >= 12; if (z !== lastZin) { lastZin = z; syncOverlays(); } });
     syncLabels(); S.syncLabels = syncLabels;
     wpLayer = L.layerGroup().addTo(map);
     map.on('click', (e) => {
@@ -484,11 +485,15 @@
       `<button type="button" data-fill="${id}" aria-pressed="${S.profile.fillMode === id}">${l}</button>`).join('');
     $('#layer-chips').innerHTML = [['forsale', 'For sale'], ['stations', 'Train stations'], ['schools', 'Schools']].filter(([id]) => id !== 'forsale' || S.listings).map(([id, l]) =>
       `<button type="button" class="chip" data-layer="${id}" aria-pressed="${!!S.profile.layers[id]}">${l}</button>`).join('');
+    const rl = S.profile.layers.roads;
+    $('#road-chips').innerHTML = `<span class="lbl">Roads</span>${ROAD_CLASSES.map((r) =>
+      `<button type="button" class="chip road" data-road="${r.id}" aria-pressed="${!!rl[r.id]}" title="${esc(r.desc)}"><i style="background:${r.color}"></i>${r.short}</button>`).join('')}`;
     const lb = $('#layers-btn');
     if (lb) lb.setAttribute('aria-expanded', String($('#map-controls').classList.contains('open')));
     $('#legend').innerHTML = `Match to your priorities<div class="legend-bar">${BIN_COLORS.map((c, i) =>
       `<span class="sw" style="background:${c}" title="${BIN_LABELS[i]}"></span>`).join('')}<span class="sw" style="background:#cfcbc2" title="Removed by a dealbreaker"></span></div>
-      <div class="legend-bar" style="justify-content:space-between"><span>Best</span><span>Removed</span></div>`;
+      <div class="legend-bar" style="justify-content:space-between"><span>Best</span><span>Removed</span></div>
+      ${ROAD_CLASSES.filter((r) => rl[r.id]).map((r) => `<div class="legend-road"><i style="background:${r.color};height:${Math.max(2, r.w - 1)}px"></i>${esc(r.label)}</div>`).join('')}`;
   }
 
   function syncOverlays() {
@@ -531,7 +536,45 @@
       }
       overlayLayers.forsale = g.addTo(map);
     }
+    drawRoads();
     drawWorkplaces();
+  }
+  // ---- main roads (Main Roads WA hierarchy), toggled per class
+  const ROAD_CLASSES = [
+    { id: 'hwy', short: 'Freeways & highways', label: 'Freeways and highways', color: '#c62828', w: 5, desc: 'Primary distributors: freeways, highways and other state roads' },
+    { id: 'art', short: 'Main arterials', label: 'Main arterial roads', color: '#ef6c00', w: 4, desc: 'District distributor A and regional distributor roads' },
+    { id: 'art2', short: 'Secondary arterials', label: 'Secondary arterial roads', color: '#f2b705', w: 3, desc: 'District distributor B roads' },
+    { id: 'loc', short: 'Busy local streets', label: 'Busy local streets', color: '#7e57c2', w: 2.2, desc: 'Local distributors: streets that collect local traffic' },
+  ];
+  let roadLayer = null, roadsLoading = false;
+  function roadWeight(c) {
+    const z = map.getZoom(), base = ROAD_CLASSES.find((r) => r.id === c)?.w || 2;
+    return Math.max(1, base * (z >= 15 ? 1.6 : z >= 13 ? 1.2 : z >= 11 ? 0.8 : 0.55));
+  }
+  function drawRoads() {
+    const on = S.profile.layers.roads || {};
+    const any = ROAD_CLASSES.some((r) => on[r.id]);
+    if (roadLayer) { map.removeLayer(roadLayer); roadLayer = null; }
+    if (!any) return;
+    if (!S.roads) {
+      if (!roadsLoading) {
+        roadsLoading = true;
+        fetch('data/roads.geojson').then((r) => r.ok ? r.json() : null).then((j) => {
+          roadsLoading = false; S.roads = j || { features: [] };
+          if (!j) console.warn('roads.geojson not available yet');
+          drawRoads();
+        }).catch(() => { roadsLoading = false; });
+      }
+      return;
+    }
+    if (!map.getPane('roads')) { map.createPane('roads'); map.getPane('roads').style.zIndex = 450; }
+    const col = Object.fromEntries(ROAD_CLASSES.map((r) => [r.id, r.color]));
+    const lbl = Object.fromEntries(ROAD_CLASSES.map((r) => [r.id, r.label]));
+    roadLayer = L.geoJSON({ type: 'FeatureCollection', features: S.roads.features.filter((f) => on[f.properties.c]) }, {
+      pane: 'roads', renderer: L.canvas({ pane: 'roads', tolerance: 6 }), interactive: true,
+      style: (f) => ({ color: col[f.properties.c], weight: roadWeight(f.properties.c), opacity: 0.92, lineCap: 'round' }),
+      onEachFeature: (f, l) => l.bindTooltip(`<b>${esc(f.properties.n || 'Unnamed road')}</b><br>${esc(lbl[f.properties.c])}`, { sticky: true }),
+    }).addTo(map);
   }
   function showHome(id) {
     const g = overlayLayers.forsale;
@@ -1777,6 +1820,7 @@ out geom tags;`;
       if (b.dataset.bm) setBasemap(b.dataset.bm);
       if (b.dataset.fill) { S.profile.fillMode = b.dataset.fill; saveProfile(); restyle(); renderMapControls(); }
       if (b.dataset.layer) { S.profile.layers[b.dataset.layer] = !S.profile.layers[b.dataset.layer]; saveProfile(); renderMapControls(); syncOverlays(); }
+      else if (b.dataset.road) { const r = S.profile.layers.roads; r[b.dataset.road] = !r[b.dataset.road]; saveProfile(); renderMapControls(); drawRoads(); }
     });
     const rb = $('#results-body');
     rb.addEventListener('click', (e) => {
