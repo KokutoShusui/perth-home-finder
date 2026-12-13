@@ -41,12 +41,25 @@
    "ok": true,
    "as_of": "2026"
   },
+  "school_fees": {
+   "ok": true,
+   "as_of": "2026",
+   "label": "Compare Private Schools, Perth private school fees 2026 (from schools' published 2026 schedules; some from a fee listing site)",
+   "url": "https://compareprivateschools.com.au/private-school-fees/perth/",
+   "matched": 34
+  },
   "scsa": {
    "ok": true,
    "as_of": "2025",
    "label": "SCSA, Schools with highest performing students in Year 12 ATAR courses 2025",
    "url": "https://senior-secondary.scsa.wa.edu.au/certification/student-achievement-data-by-school/Schools-with-highest-performing-students-in-Year-12-ATAR-courses-2025.pdf",
    "matched": 84
+  },
+  "childcare": {
+   "label": "ACECQA register of approved childcare services (ratings, places)",
+   "ok": false,
+   "as_of": "2026-12-13",
+   "error": "'float' object has no attribute 'lower'"
   },
   "airport_noise": {
    "label": "Perth Airport noise contours, ANEF 20+ (SPP 5.1)",
