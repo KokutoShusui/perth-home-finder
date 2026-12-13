@@ -133,6 +133,7 @@
     layers: { stations: true, schools: false, forsale: true },
     homes: { minLand: 600, minBeds: 3, onlyPassing: true, needLand: false },
     shortlist: [],
+    addresses: [],
   };
 
   // ------------------------------------------------------------------ state
@@ -157,6 +158,7 @@
     return { ...base, ...p, weights: { ...base.weights, ...p.weights }, sectors: { ...base.sectors, ...p.sectors },
       deal: { ...base.deal, ...p.deal }, layers: { ...base.layers, ...p.layers }, homes: { ...base.homes, ...p.homes },
       shortlist: Array.isArray(p.shortlist) ? p.shortlist : [],
+      addresses: Array.isArray(p.addresses) ? p.addresses : [],
       workplaces: p.workplaces && p.workplaces.length ? p.workplaces : base.workplaces };
   }
   function saveProfile() {
@@ -187,6 +189,46 @@
     return out;
   }
 
+  // Score any set of properties (a suburb, or an address built on top of its suburb) against Perth's suburbs.
+  function pctile(id, v) {
+    const a = S.sorted[id];
+    if (!a || !a.length || v == null) return null;
+    let lo = 0, hi = a.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (a[mid] < v) lo = mid + 1; else hi = mid; }
+    let eq = lo; while (eq < a.length && a[eq] === v) eq++;
+    return (lo + (eq - lo) / 2) / a.length;
+  }
+  function scoreProps(p) {
+    const prof = S.profile;
+    const cats = {}, mres = {};
+    for (const cat of CATS) {
+      let num = 0, den = 0;
+      for (const m of S.metrics.filter((x) => x.cat === cat.id)) {
+        let s;
+        if (m.id === 'est_block_m2' && p[m.id] != null) {
+          // full marks at or above your minimum land size, falling to zero at half of it
+          const t = prof.homes.minLand || 600;
+          s = Math.max(0, Math.min(1, (p[m.id] - t / 2) / (t / 2)));
+        } else {
+          const q = pctile(m.id, p[m.id]);
+          if (q == null) continue;
+          s = m.dir > 0 ? q : 1 - q;
+        }
+        mres[`${cat.id}:${m.id}`] = s;
+        num += s * m.w; den += m.w;
+      }
+      cats[cat.id] = den ? (num / den) * 100 : null;
+    }
+    let num = 0, den = 0;
+    for (const cat of CATS) {
+      const w = prof.weights[cat.id] || 0;
+      if (cats[cat.id] == null || !w) continue;
+      num += cats[cat.id] * w; den += w;
+    }
+    const wsum = Object.values(prof.weights).reduce((x, y) => x + y, 0) || 1;
+    return { score: den ? num / den : null, cats, mres, coverage: den / wsum };
+  }
+
   function computeAll() {
     const prof = S.profile;
     for (const f of S.feats) {
@@ -194,53 +236,17 @@
       const c = commuteTimes(p);
       p.commute_worst = c.length ? Math.max(...c.map((x) => x.peak)) : null;
     }
-    const metrics = activeMetrics();
-    const sorted = {};
-    for (const m of metrics) {
-      sorted[m.id] = S.feats.map((f) => f.properties[m.id]).filter((v) => v != null && isFinite(v)).sort((a, b) => a - b);
+    S.metrics = activeMetrics();
+    S.sorted = {};
+    for (const m of S.metrics) {
+      S.sorted[m.id] = S.feats.map((f) => f.properties[m.id]).filter((v) => v != null && isFinite(v)).sort((a, b) => a - b);
     }
-    const pctile = (id, v) => {
-      const a = sorted[id];
-      if (!a || !a.length || v == null) return null;
-      let lo = 0, hi = a.length;
-      while (lo < hi) { const mid = (lo + hi) >> 1; if (a[mid] < v) lo = mid + 1; else hi = mid; }
-      let eq = lo; while (eq < a.length && a[eq] === v) eq++;
-      return (lo + (eq - lo) / 2) / a.length;
-    };
-    const wsum = Object.values(prof.weights).reduce((a, b) => a + b, 0) || 1;
     S.res.clear();
     for (const f of S.feats) {
       const p = f.properties;
-      const cats = {};
-      const mres = {};
-      for (const cat of CATS) {
-        let num = 0, den = 0;
-        for (const m of metrics.filter((x) => x.cat === cat.id)) {
-          let s;
-          if (m.id === 'est_block_m2' && p[m.id] != null) {
-            // full marks at or above your minimum land size, falling to zero at half of it
-            const t = prof.homes.minLand || 600;
-            s = Math.max(0, Math.min(1, (p[m.id] - t / 2) / (t / 2)));
-          } else {
-            const q = pctile(m.id, p[m.id]);
-            if (q == null) continue;
-            s = m.dir > 0 ? q : 1 - q;
-          }
-          mres[`${cat.id}:${m.id}`] = s;
-          num += s * m.w; den += m.w;
-        }
-        cats[cat.id] = den ? (num / den) * 100 : null;
-      }
-      let num = 0, den = 0;
-      for (const cat of CATS) {
-        const w = prof.weights[cat.id] || 0;
-        if (cats[cat.id] == null || !w) continue;
-        num += cats[cat.id] * w; den += w;
-      }
-      const score = den ? num / den : null;
-      const coverage = den / wsum;
-      const reasons = DEALBREAKERS.filter((d) => prof.deal[d.id] && d.test(p, prof)).map((d) => d.why(p));
-      S.res.set(p.sal_code, { score, cats, mres, reasons, coverage });
+      const r = scoreProps(p);
+      r.reasons = DEALBREAKERS.filter((d) => prof.deal[d.id] && d.test(p, prof)).map((d) => d.why(p));
+      S.res.set(p.sal_code, r);
     }
     const ok = S.feats.filter((f) => !S.res.get(f.properties.sal_code).reasons.length && S.res.get(f.properties.sal_code).score != null);
     ok.sort((a, b) => S.res.get(b.properties.sal_code).score - S.res.get(a.properties.sal_code).score);
@@ -251,6 +257,7 @@
     const n = ok.length;
     S.binsCut = [0.1, 0.25, 0.5, 0.75].map((q) => Math.max(1, Math.round(n * q)));
     filterHomes();
+    if (S.addr && S.addr.data) S.addr.result = scoreAddress(S.addr.data);
   }
 
   // ------------------------------------------------------------------ homes for sale (Domain listings)
@@ -305,7 +312,8 @@
         <span class="addr">${esc(l.addr || '')}</span><span class="spec">${esc(spec)}</span>
         <span class="match">${match}</span>${insp ? `<span class="spec">${esc(insp)}</span>` : ''}
         <span class="row" style="margin-top:4px"><a class="btn small" href="${esc(l.url)}" target="_blank" rel="noopener">View on Domain</a>
-        ${l.lat != null && !inPopup ? `<button type="button" class="btn small" data-home="${esc(l.id)}">Show on map</button>` : ''}</span></div></div>`;
+        ${l.lat != null && !inPopup ? `<button type="button" class="btn small" data-home="${esc(l.id)}">Show on map</button>` : ''}
+        ${l.lat != null ? `<button type="button" class="btn small" data-check="${l.lat},${l.lon}" data-label="${esc(l.addr || 'Listing')}">Check this address</button>` : ''}</span></div></div>`;
   }
   function deepLinks(p, budget) {
     const slug = p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -395,6 +403,11 @@
     map.on('click', (e) => {
       if (S.picking) finishPick(e.latlng);
     });
+    map.getContainer().addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-check]'); if (!b) return;
+      const [la, lo] = b.dataset.check.split(',').map(Number); map.closePopup(); openAddress(la, lo, b.dataset.label);
+    });
+    map.on('contextmenu', (e) => openAddress(e.latlng.lat, e.latlng.lng, `Spot at ${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`));
     setBasemap(S.profile.basemap);
     renderMapControls();
     syncOverlays();
@@ -703,14 +716,15 @@
   // ------------------------------------------------------------------ results panel
   function renderResults() {
     const body = $('#results-body');
+    if (S.addr) { body.innerHTML = addressHTML(); return; }
     if (S.selected) { body.innerHTML = detailHTML(S.selected); return; }
     const tabs = `<div class="tabs" role="tablist">
         <button type="button" data-tab="rank" aria-pressed="${S.tab === 'rank'}">Ranking</button>
-        <button type="button" data-tab="short" aria-pressed="${S.tab === 'short'}">Shortlist${S.profile.shortlist.length ? ` (${S.profile.shortlist.length})` : ''}</button>
+        <button type="button" data-tab="short" aria-pressed="${S.tab === 'short'}">Shortlist${(S.profile.shortlist.length + (S.profile.addresses || []).length) ? ` (${S.profile.shortlist.length + (S.profile.addresses || []).length})` : ''}</button>
         ${S.listings ? `<button type="button" data-tab="homes" aria-pressed="${S.tab === 'homes'}">For sale (${S.homes.length})</button>` : ''}
         <button type="button" data-tab="data" aria-pressed="${S.tab === 'data'}">Sources</button></div>`;
     if (S.tab === 'data') { body.innerHTML = tabs + dataHTML(); return; }
-    if (S.tab === 'short') { body.innerHTML = tabs + compareHTML(); return; }
+    if (S.tab === 'short') { body.innerHTML = tabs + compareHTML() + addressCompareHTML(); return; }
     if (S.tab === 'homes' && S.listings) {
       body.innerHTML = `${tabs}<p class="summary">${S.homes.length} houses for sale match your price, land and bedroom settings${S.profile.homes.onlyPassing ? ' in suburbs that pass your dealbreakers' : ''}, best-matching suburbs first. Listings from Domain, updated ${esc(when(S.listings.generated))}.</p>
         ${S.homes.slice(0, S.homesShown).map((l) => homeCardHTML(l)).join('')}
@@ -926,15 +940,9 @@
     }
   }
   function goToAddress(hit) {
-    const lat = +hit.lat, lon = +hit.lon;
     $('#search-results').hidden = true;
-    const f = S.feats.find((x) => pointIn([lon, lat], x.geometry));
-    if (addrMarker) map.removeLayer(addrMarker);
-    const label = hit.display_name.split(',').slice(0, 3).join(',');
-    addrMarker = L.marker([lat, lon]).addTo(map)
-      .bindPopup(`<b>${esc(label)}</b><br>${f ? `In ${esc(f.properties.name)}` : 'Outside the Perth metro suburbs covered here'}`).openPopup();
-    map.setView([lat, lon], 16);
-    if (f) select(f.properties.sal_code, { zoom: false, sheet: 'half' });
+    if (addrMarker) { map.removeLayer(addrMarker); addrMarker = null; }
+    openAddress(+hit.lat, +hit.lon, hit.display_name.split(',').slice(0, 2).join(',').trim());
   }
   function pointIn(pt, geom) {
     const polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.type === 'MultiPolygon' ? geom.coordinates : [];
@@ -947,6 +955,405 @@
       }
       return inside;
     }
+  }
+
+  // ------------------------------------------------------------------ address check
+  // Everything here runs live in the browser: OpenStreetMap (Overpass) for nearby places, roads and rail;
+  // Landgate cadastre and planning zones, and WA hazard maps (SLIP); OSRM for drive times.
+  const SLIP = 'https://public-services.slip.wa.gov.au/public/rest/services/SLIP_Public_Services';
+  const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter',
+    'https://overpass.private.coffee/api/interpreter'];
+  let addrLayer;
+
+  async function fetchJSON(url, opts = {}, ms = 30000) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), ms);
+    try {
+      const r = await fetch(url, { ...opts, signal: ctl.signal });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return await r.json();
+    } finally { clearTimeout(t); }
+  }
+  async function overpassQuery(q) {
+    let last;
+    for (const u of OVERPASS) {
+      try {
+        return await fetchJSON(u, { method: 'POST', body: `data=${encodeURIComponent(q)}`,
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }, 45000);
+      } catch (e) { last = e; }
+    }
+    throw last;
+  }
+  function slipPoint(layerUrl, lat, lon, geom) {
+    return fetchJSON(`${layerUrl}/query?geometry=${lon},${lat}&geometryType=esriGeometryPoint&inSR=4326`
+      + `&spatialRel=esriSpatialRelIntersects&outFields=*&returnGeometry=${geom ? 'true' : 'false'}&outSR=4326&f=json`, {}, 20000);
+  }
+
+  // small geometry helpers (metres, local flat projection; fine within a few km)
+  const toXY = (lat, lon, lat0) => [lon * 111320 * Math.cos((lat0 * Math.PI) / 180), lat * 110540];
+  function distM(a, b) {
+    const lat0 = (a[0] + b[0]) / 2, p = toXY(a[0], a[1], lat0), q = toXY(b[0], b[1], lat0);
+    return Math.hypot(p[0] - q[0], p[1] - q[1]);
+  }
+  function distToLine(pt, line) {
+    const P = toXY(pt[0], pt[1], pt[0]);
+    let best = Infinity;
+    for (let i = 1; i < line.length; i++) {
+      const A = toXY(line[i - 1][0], line[i - 1][1], pt[0]), B = toXY(line[i][0], line[i][1], pt[0]);
+      const dx = B[0] - A[0], dy = B[1] - A[1], L2 = dx * dx + dy * dy;
+      let t = L2 ? ((P[0] - A[0]) * dx + (P[1] - A[1]) * dy) / L2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      best = Math.min(best, Math.hypot(P[0] - (A[0] + t * dx), P[1] - (A[1] + t * dy)));
+    }
+    return best;
+  }
+  function ringsArea(rings, lat0) {
+    let total = 0;
+    for (const ring of rings) {
+      const pts = ring.map(([x, y]) => toXY(y, x, lat0));
+      let a = 0;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) a += (pts[j][0] + pts[i][0]) * (pts[j][1] - pts[i][1]);
+      total += a / 2;
+    }
+    return Math.abs(total);
+  }
+  function inRings(pt, rings) {
+    let inside = false;
+    for (const r of rings) {
+      for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+        const [xi, yi] = r[i], [xj, yj] = r[j];
+        if ((yi > pt[0]) !== (yj > pt[0]) && pt[1] < ((xj - xi) * (pt[0] - yi)) / (yj - yi) + xi) inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  function poiKind(t) {
+    const a = t.amenity, sh = t.shop, l = t.leisure;
+    if (a === 'kindergarten' || a === 'childcare') return 'childcare';
+    if (a === 'doctors' || a === 'clinic') return 'gp';
+    if (a === 'pharmacy') return 'pharmacy';
+    if (a === 'hospital') return 'hospital';
+    if (a === 'cafe' || a === 'restaurant') return 'cafe';
+    if (a === 'pub' || a === 'bar' || a === 'nightclub') return 'nightlife';
+    if (a === 'library') return 'library';
+    if (a === 'school') return 'school';
+    if (sh === 'supermarket') return 'supermarket';
+    if (sh === 'mall' || sh === 'department_store') return 'mall';
+    if (l === 'playground') return 'playground';
+    if (l === 'sports_centre' || l === 'stadium') return 'sport';
+    if (l === 'swimming_pool') return t.name && t.access !== 'private' && t.access !== 'no' ? 'pool' : null;
+    if ((t.railway === 'station' || t.railway === 'halt') && !['subway', 'light_rail', 'monorail'].includes(t.station) && t.usage !== 'tourism') return 'station';
+    return null;
+  }
+
+  async function gatherAddress(lat, lon) {
+    const q = `[out:json][timeout:40];
+(
+ nwr(around:2500,${lat},${lon})["amenity"~"^(kindergarten|childcare|doctors|clinic|pharmacy|hospital|cafe|restaurant|library|pub|bar|nightclub|school)$"];
+ nwr(around:2500,${lat},${lon})["shop"~"^(supermarket|mall|department_store)$"];
+ nwr(around:2500,${lat},${lon})["leisure"~"^(playground|sports_centre|swimming_pool|stadium)$"];
+ nwr(around:4000,${lat},${lon})["railway"~"^(station|halt)$"];
+);
+out center tags;
+(
+ way(around:450,${lat},${lon})["highway"~"^(motorway|trunk|primary|secondary|motorway_link|trunk_link)$"];
+ way(around:450,${lat},${lon})["railway"="rail"]["service"!~"."];
+ way(around:450,${lat},${lon})["landuse"="industrial"];
+ way(around:900,${lat},${lon})["leisure"~"^(park|nature_reserve)$"];
+);
+out geom tags;`;
+    const ws = S.profile.workplaces;
+    const src = S.meta.sources || {};
+    const hazardUrls = {
+      aircraft: src.airport_noise?.url || `${SLIP}/Property_and_Planning/MapServer/77`,
+      bushfire: src.bushfire?.url, flood: src.flood?.url,
+    };
+    const jobs = {
+      osm: overpassQuery(q),
+      lot: slipPoint(`${SLIP}/Property_and_Planning/MapServer/2`, lat, lon, true),
+      zone: slipPoint(`${SLIP}/Property_and_Planning/MapServer/112`, lat, lon, false),
+      routes: Promise.all(ws.map((w) => fetchJSON(`https://router.project-osrm.org/route/v1/driving/${lon},${lat};${w.lon},${w.lat}?overview=false`, {}, 20000)
+        .then((j) => j.routes?.[0]?.duration / 60).catch(() => null))),
+    };
+    for (const [k, u] of Object.entries(hazardUrls)) if (u) jobs[`haz_${k}`] = slipPoint(u, lat, lon, false);
+    const keys = Object.keys(jobs);
+    const settled = await Promise.allSettled(Object.values(jobs));
+    const out = { lat, lon, errors: {} };
+    keys.forEach((k, i) => {
+      if (settled[i].status === 'fulfilled') out[k] = settled[i].value;
+      else out.errors[k] = String(settled[i].reason?.message || settled[i].reason);
+    });
+    return out;
+  }
+
+  function analyseAddress(raw) {
+    const pt = [raw.lat, raw.lon];
+    const a = { pt, near: {}, counts: {}, noise: [], parks: [], roads: [], lot: null, zone: null, hazards: {} };
+    // places
+    if (raw.osm) {
+      for (const el of raw.osm.elements) {
+        const t = el.tags || {};
+        if (el.type !== 'node' && !el.center && !el.geometry) continue;
+        if (el.geometry) {
+          const line = el.geometry.filter(Boolean).map((g) => [g.lat, g.lon]);
+          if (line.length < 2) continue;
+          const d = distToLine(pt, line);
+          if (t.leisure === 'park' || t.leisure === 'nature_reserve') {
+            const closed = line.length > 3 && line[0][0] === line[line.length - 1][0] && line[0][1] === line[line.length - 1][1];
+            const inside = closed && inRings([pt[0], pt[1]], [line.map(([y, x]) => [x, y])]);
+            a.parks.push({ name: t.name, d: inside ? 0 : d, line });
+            continue;
+          }
+          let cls = null;
+          if (/^(motorway|trunk)/.test(t.highway || '')) cls = 'Freeway or highway';
+          else if (t.highway === 'primary') cls = 'Main road';
+          else if (t.highway === 'secondary') cls = 'Busy local road';
+          else if (t.railway === 'rail') cls = 'Rail line';
+          else if (t.landuse === 'industrial') cls = 'Industrial area';
+          if (cls) a.roads.push({ cls, name: t.name || t.ref || '', d, line });
+          continue;
+        }
+        const lat = el.lat ?? el.center?.lat, lon = el.lon ?? el.center?.lon;
+        const k = poiKind(t);
+        if (!k || lat == null) continue;
+        const d = distM(pt, [lat, lon]);
+        if (!a.near[k] || d < a.near[k].d) a.near[k] = { d, name: t.name || '', lat, lon };
+        if (d <= 1000) a.counts[k] = (a.counts[k] || 0) + 1;
+      }
+    }
+    // nearest per noise class
+    const byCls = {};
+    for (const r of a.roads) if (!byCls[r.cls] || r.d < byCls[r.cls].d) byCls[r.cls] = r;
+    a.nearestRoad = byCls;
+    a.parks.sort((x, y) => x.d - y.d);
+    const D = (k) => byCls[k]?.d ?? 1e9;
+    const dmall = a.near.mall?.d ?? 1e9, dnight = a.near.nightlife?.d ?? 1e9, dschool = a.near.school?.d ?? 1e9;
+    const band = (d, steps) => steps.reduce((s, [dist, val]) => (d < dist && s < val ? val : s), 0);
+    const parts = [
+      ['Freeway or highway', D('Freeway or highway'), band(D('Freeway or highway'), [[300, 0.3], [200, 0.6], [100, 1.0]])],
+      ['Main road', D('Main road'), band(D('Main road'), [[200, 0.2], [100, 0.5], [50, 0.9]])],
+      ['Busy local road', D('Busy local road'), band(D('Busy local road'), [[80, 0.25], [40, 0.5]])],
+      ['Rail line', D('Rail line'), band(D('Rail line'), [[150, 0.35], [80, 0.7]])],
+      ['Shopping centre', dmall, band(dmall, [[150, 0.35]])],
+      ['Industrial area', D('Industrial area'), band(D('Industrial area'), [[200, 0.35]])],
+      ['Pubs, bars or nightclubs', dnight, band(dnight, [[100, 0.25]])],
+      ['School (drop-off traffic)', dschool, band(dschool, [[100, 0.15]])],
+    ];
+    a.noiseParts = parts;
+    a.noise = Math.min(1.5, parts.reduce((s, x) => s + x[2], 0));
+    // lot (cadastre): the smallest parcel containing the point
+    const feats = raw.lot?.features || [];
+    const lots = feats.filter((f) => f.geometry?.rings).map((f) => ({ rings: f.geometry.rings, area: ringsArea(f.geometry.rings, raw.lat) }))
+      .filter((x) => x.area > 40).sort((x, y) => x.area - y.area);
+    if (lots.length) a.lot = lots[0];
+    // zoning
+    const z = raw.zone?.features?.[0]?.attributes;
+    if (z) {
+      const pick = Object.entries(z).filter(([k, v]) => v != null && v !== '' && typeof v === 'string' && /zone|code|density|scheme|reserve|desc|name/i.test(k));
+      a.zone = pick.slice(0, 4).map(([, v]) => v).filter((v, i, arr) => arr.indexOf(v) === i).join(' · ');
+      const rc = JSON.stringify(z).match(/\bR\s?-?(\d{1,3}(?:\.\d)?)\b/);
+      if (rc) a.rcode = `R${rc[1]}`;
+    }
+    for (const k of ['aircraft', 'bushfire', 'flood']) {
+      const h = raw[`haz_${k}`];
+      a.hazards[k] = h ? (h.features || []).length > 0 : null;
+    }
+    a.routes = raw.routes || [];
+    // schools from the ACARA list
+    const sch = S.schools.map((s) => ({ ...s, d: distM(pt, [s.lat, s.lon]) }));
+    const lvl = (s, re) => re.test((s.type || '').toLowerCase());
+    a.schools = {
+      pubPrimary: sch.filter((s) => s.sector === 'Public' && lvl(s, /primary|combined/)).sort((x, y) => x.d - y.d).slice(0, 2),
+      pubSecondary: sch.filter((s) => s.sector === 'Public' && lvl(s, /secondary|combined/)).sort((x, y) => x.d - y.d).slice(0, 2),
+      catholic: sch.filter((s) => s.sector === 'Catholic' && s.d <= 5000).sort((x, y) => (y.icsea || 0) - (x.icsea || 0)),
+      independent: sch.filter((s) => s.sector === 'Independent' && s.d <= 5000).sort((x, y) => (y.icsea || 0) - (x.icsea || 0)),
+    };
+    return a;
+  }
+
+  function scoreAddress(d) {
+    const a = d.a, base = d.suburb ? { ...d.suburb.properties } : {};
+    const near = (k, fallbackKey, radius) => (a.near[k] ? a.near[k].d : (base[fallbackKey] ?? radius));
+    const p = { ...base,
+      dist_supermarket_m: near('supermarket', 'dist_supermarket_m', 2500), dist_gp_m: near('gp', 'dist_gp_m', 2500),
+      dist_pharmacy_m: near('pharmacy', 'dist_pharmacy_m', 2500), dist_childcare_m: near('childcare', 'dist_childcare_m', 2500),
+      dist_playground_m: near('playground', 'dist_playground_m', 2500), dist_pool_m: near('pool', 'dist_pool_m', 2500),
+      dist_sport_m: near('sport', 'dist_sport_m', 2500), dist_library_m: near('library', 'dist_library_m', 2500),
+      dist_hospital_m: near('hospital', 'dist_hospital_m', 2500), dist_station_m: near('station', 'dist_station_m', 4000),
+      playgrounds_1km: a.counts.playground || 0, cafes_1km: a.counts.cafe || 0,
+      noise_index: a.noise, quiet_share: a.noise < 0.2 ? 1 : 0,
+      share_near_freeway: (a.nearestRoad['Freeway or highway']?.d ?? 1e9) < 150 ? 1 : 0,
+      share_near_main_road: (a.nearestRoad['Main road']?.d ?? 1e9) < 60 ? 1 : 0,
+      share_near_rail: (a.nearestRoad['Rail line']?.d ?? 1e9) < 100 ? 1 : 0,
+    };
+    if (a.parks.length) p.dist_park_m = a.parks[0].d;
+    if (a.lot && a.lot.area > 100 && a.lot.area < 20000) p.est_block_m2 = a.lot.area;
+    if (a.hazards.aircraft != null) p.share_aircraft_noise = a.hazards.aircraft ? 1 : 0;
+    if (a.hazards.bushfire != null) p.share_bushfire = a.hazards.bushfire ? 1 : 0;
+    if (a.hazards.flood != null) p.share_flood = a.hazards.flood ? 1 : 0;
+    const s = a.schools;
+    if (s.pubPrimary[0]) { p.dist_public_primary_m = s.pubPrimary[0].d; p.icsea_public_primary = s.pubPrimary[0].icsea ?? p.icsea_public_primary; }
+    if (s.pubSecondary[0]) { p.dist_public_secondary_m = s.pubSecondary[0].d; p.icsea_public_secondary = s.pubSecondary[0].icsea ?? p.icsea_public_secondary; }
+    p.catholic_schools_5km = s.catholic.length; p.independent_schools_5km = s.independent.length;
+    p.best_catholic_icsea_5km = s.catholic[0]?.icsea ?? null; p.best_independent_icsea_5km = s.independent[0]?.icsea ?? null;
+    const times = a.routes.map((t) => (t == null ? null : t * S.profile.peakFactor));
+    if (times.some((t) => t != null)) p.commute_worst = Math.max(...times.filter((t) => t != null));
+    const r = scoreProps(p);
+    r.p = p;
+    r.times = times;
+    r.reasons = DEALBREAKERS.filter((x) => S.profile.deal[x.id] && x.id !== 'budget' && x.id !== 'infill' && x.test(p, S.profile)).map((x) => x.why(p));
+    r.wouldRank = r.score == null ? null : S.ranked.filter((f) => S.res.get(f.properties.sal_code).score > r.score).length + 1;
+    return r;
+  }
+
+  async function openAddress(lat, lon, label) {
+    const f = S.feats.find((x) => pointIn([lon, lat], x.geometry));
+    const prev = S.addr ? S.addr.prev : S.selected;
+    S.addr = { lat, lon, label, suburb: f || null, status: 'loading', prev };
+    S.selected = f ? f.properties.sal_code : null;
+    renderResults(); restyle(); setSheet('half');
+    drawAddressLayer();
+    try {
+      const raw = await gatherAddress(lat, lon);
+      if (S.addr?.lat !== lat || S.addr?.lon !== lon) return;
+      const a = analyseAddress(raw);
+      S.addr.data = { raw, a, suburb: f };
+      S.addr.result = scoreAddress(S.addr.data);
+      S.addr.status = 'done';
+    } catch (e) {
+      S.addr.status = 'error'; S.addr.error = String(e.message || e);
+    }
+    renderResults(); drawAddressLayer();
+  }
+
+  function drawAddressLayer() {
+    if (addrLayer) map.removeLayer(addrLayer);
+    if (!S.addr) return;
+    addrLayer = L.layerGroup().addTo(map);
+    L.circleMarker([S.addr.lat, S.addr.lon], { radius: 9, color: '#fff', weight: 3, fillColor: '#111', fillOpacity: 1 })
+      .bindTooltip(esc(S.addr.label)).addTo(addrLayer);
+    const a = S.addr.data?.a;
+    if (!a) return;
+    if (a.lot) L.polygon(a.lot.rings.map((r) => r.map(([x, y]) => [y, x])), { color: '#ffd400', weight: 3, fillOpacity: 0.1 }).bindTooltip(`Block about ${F.num(a.lot.area)} m²`).addTo(addrLayer);
+    const col = { 'Freeway or highway': '#c62828', 'Main road': '#ef6c00', 'Busy local road': '#f9a825', 'Rail line': '#6a1b9a', 'Industrial area': '#5d4037' };
+    for (const r of Object.values(a.nearestRoad)) {
+      if (r.d > 300) continue;
+      L.polyline(r.line, { color: col[r.cls] || '#c62828', weight: 5, opacity: 0.85 }).bindTooltip(`${r.cls}${r.name ? `: ${esc(r.name)}` : ''} · ${F.dist(r.d)}`).addTo(addrLayer);
+    }
+    const icons = { supermarket: 'S', gp: 'GP', childcare: 'C', playground: 'P', station: 'T', cafe: '☕' };
+    for (const [k, v] of Object.entries(a.near)) {
+      if (!icons[k] || v.d > 2500) continue;
+      L.marker([v.lat, v.lon], { icon: L.divIcon({ className: '', iconSize: [24, 24], iconAnchor: [12, 12],
+        html: `<div class="amen">${icons[k]}</div>` }) }).bindTooltip(`${esc(v.name || k)} · ${F.dist(v.d)}`).addTo(addrLayer);
+    }
+    map.setView([S.addr.lat, S.addr.lon], Math.max(map.getZoom(), 16));
+  }
+
+  function addressHTML() {
+    const A = S.addr;
+    const back = `<button type="button" class="back" id="addr-close">‹ Back</button>`;
+    const sv = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${A.lat},${A.lon}`;
+    const head = `<div class="detail-head"><div><h2>${esc(A.label)}</h2><div class="meta">${A.suburb ? `In ${esc(A.suburb.properties.name)} · ${esc(A.suburb.properties.lga)}` : 'Outside the suburbs covered'}</div></div>`;
+    if (A.status === 'loading') return `${back}${head}</div><p class="summary"><span class="spinner inline"></span> Checking the block, noise sources, schools, shops and commutes around this address…</p>`;
+    if (A.status === 'error') return `${back}${head}</div><div class="flag bad">Couldn’t check this address right now (${esc(A.error)}). The free map services may be busy, so try again in a minute.</div>`;
+    const { a } = A.data, r = A.result, p = r.p;
+    const sub = A.suburb ? S.res.get(A.suburb.properties.sal_code) : null;
+    const total = Object.values(S.profile.weights).reduce((x, y) => x + y, 0) || 1;
+    const nr = a.nearestRoad;
+    const noiseRows = a.noiseParts.filter((x) => x[1] < 1000).sort((x, y) => x[1] - y[1]).map(([lbl, d, s]) => {
+      const nm = (nr[lbl] && nr[lbl].name) ? `: ${nr[lbl].name}` : (lbl === 'Shopping centre' && a.near.mall?.name ? `: ${a.near.mall.name}` : '');
+      return `<tr class="${s >= 0.5 ? 'hot' : s > 0 ? 'warm' : ''}"><td>${esc(lbl + nm)}</td><td>${F.dist(d)}</td><td>${s >= 0.5 ? 'Loud' : s > 0 ? 'Some noise' : 'Far enough'}</td></tr>`;
+    }).join('') || '<tr><td colspan="3">No freeways, main roads, rail, shopping centres or industry within 1 km.</td></tr>';
+    const needs = [['supermarket', 'Supermarket'], ['gp', 'GP or clinic'], ['pharmacy', 'Pharmacy'], ['childcare', 'Childcare or kindy'],
+      ['playground', 'Playground'], ['station', 'Train station'], ['pool', 'Public pool'], ['sport', 'Sports or leisure centre'], ['library', 'Library'], ['cafe', 'Café or restaurant']]
+      .map(([k, l]) => `<tr><td>${l}</td><td>${a.near[k] ? F.dist(a.near[k].d) : '<span class="na">none nearby</span>'}</td><td class="na">${esc(a.near[k]?.name || '')}</td></tr>`).join('');
+    const park = a.parks[0];
+    const schRow = (lbl, s) => s ? `<tr><td>${lbl}</td><td>${esc(s.name)}</td><td>${F.dist(s.d)}</td><td>${s.icsea ?? '—'}</td></tr>` : '';
+    const s = a.schools;
+    const flags = [];
+    r.reasons.forEach((x) => flags.push(`<div class="flag bad">Hits your dealbreakers: ${esc(x)}</div>`));
+    if (a.hazards.aircraft) flags.push('<div class="flag warn">Inside Perth Airport ANEF 20+ noise contours.</div>');
+    if (a.hazards.bushfire) flags.push('<div class="flag warn">Inside a designated bushfire-prone area (extra building requirements, BAL assessment).</div>');
+    if (a.hazards.flood) flags.push('<div class="flag warn">Inside the mapped 1-in-100-year floodplain.</div>');
+    const failed = Object.keys(A.data.raw.errors);
+    return `${back}${head}
+      <div class="big-score" style="color:#1f5a2b">${r.score == null ? '–' : Math.round(r.score)}<small>Address score${sub?.score != null ? ` · suburb ${Math.round(sub.score)}` : ''}</small></div></div>
+      <p class="summary">${r.wouldRank ? `This address scores like the <b>#${r.wouldRank}</b> suburb of ${S.ranked.length}.` : ''} Local measures (noise, block, distances, schools, commutes) are for this exact spot; incomes, growth and community figures are the suburb’s.</p>
+      ${flags.join('')}
+      <div class="facts">
+        <div class="fact"><b>${a.lot ? `${F.num(a.lot.area)} m²` : '—'}</b><span>Block size (Landgate cadastre)</span></div>
+        <div class="fact"><b>${esc(a.rcode || '—')}</b><span>${esc(a.zone ? a.zone.slice(0, 60) : 'Planning zone')}</span></div>
+        ${S.profile.workplaces.map((w, i) => `<div class="fact"><b>${r.times[i] == null ? '—' : F.min(r.times[i])}</b><span>Peak drive to W${i + 1} (${a.routes[i] == null ? '—' : F.min(a.routes[i])} off-peak)</span></div>`).join('')}
+        <div class="fact"><b>${a.noise < 0.2 ? 'Quiet' : a.noise < 0.6 ? 'Some noise' : 'Noisy'}</b><span>Traffic and activity noise (score ${a.noise.toFixed(2)})</span></div>
+        <div class="fact"><b>${park ? (park.d === 0 ? 'In a park' : F.dist(park.d)) : '—'}</b><span>Nearest park${park?.name ? `: ${esc(park.name)}` : ''}</span></div>
+      </div>
+      <h3>Noise and traffic sources</h3>
+      <table class="tbl"><tbody>${noiseRows}</tbody></table>
+      <p class="hint">Distances are to the nearest edge of each road, rail line or area. Coloured lines on the map show the closest ones.</p>
+      <h3 style="margin-top:14px">Schools</h3>
+      <table class="tbl"><thead><tr><th></th><th>School</th><th>Distance</th><th>ICSEA</th></tr></thead><tbody>
+        ${schRow('Nearest public primary', s.pubPrimary[0])}${schRow('Next public primary', s.pubPrimary[1])}
+        ${schRow('Nearest public high', s.pubSecondary[0])}${schRow('Next public high', s.pubSecondary[1])}
+        ${S.profile.sectors.catholic ? schRow('Top Catholic within 5 km', s.catholic[0]) : ''}
+        ${S.profile.sectors.independent ? schRow('Top independent within 5 km', s.independent[0]) : ''}
+      </tbody></table>
+      <p class="hint">Nearest isn’t always the intake school. Check the Department of Education’s local intake area for each public school.</p>
+      <h3 style="margin-top:14px">Daily needs</h3>
+      <table class="tbl"><tbody>${needs}</tbody></table>
+      <h3 style="margin-top:14px">Score by factor</h3>
+      ${CATS.map((cat) => { const v = r.cats[cat.id], w = S.profile.weights[cat.id] || 0; const sv2 = sub?.cats[cat.id];
+        return `<div class="cat"><div class="catrow"><span>${cat.label} <span class="wt">${Math.round((w / total) * 100)}%</span></span>
+          <span class="bar"><i style="width:${v == null ? 0 : v}%;background:${v == null ? '#ccc' : v >= 66 ? '#2f6b3a' : v >= 40 ? '#8bbf73' : '#d9a441'}"></i></span>
+          <span class="val">${v == null ? '–' : Math.round(v)}${sv2 != null ? `<small class="na"> (${Math.round(sv2)})</small>` : ''}</span></div></div>`; }).join('')}
+      <p class="hint">Numbers in brackets are the suburb average.</p>
+      ${failed.length ? `<p class="hint">Not available just now: ${esc(failed.join(', '))}. The free services may be busy.</p>` : ''}
+      <div class="actions noprint">
+        <button class="btn primary" id="addr-save">${(S.profile.addresses || []).some((x) => x.lat === A.lat && x.lon === A.lon) ? 'Saved ★' : 'Save to shortlist'}</button>
+        <button class="btn" id="addr-print">Save as PDF</button>
+        <a class="btn" href="${sv}" target="_blank" rel="noopener">Street View</a>
+        ${A.suburb ? `<button class="btn" data-sal="${A.suburb.properties.sal_code}">Suburb details</button>` : ''}
+      </div>
+      <p class="hint print-only">Perth Home Finder · ${new Date().toLocaleDateString('en-AU')} · Sources: OpenStreetMap, Landgate, Government of WA, ACARA, ABS, ATO.</p>`;
+  }
+
+  function saveAddress() {
+    const A = S.addr; if (!A?.result) return;
+    const list = S.profile.addresses || (S.profile.addresses = []);
+    const i = list.findIndex((x) => x.lat === A.lat && x.lon === A.lon);
+    if (i >= 0) { list.splice(i, 1); } else {
+      const { a } = A.data, r = A.result;
+      list.push({ lat: A.lat, lon: A.lon, label: A.label, suburb: A.suburb?.properties.name || '', score: r.score,
+        lot: a.lot?.area ?? null, rcode: a.rcode || null, noise: a.noise, times: r.times,
+        pri: a.schools.pubPrimary[0]?.name || '', priIcsea: a.schools.pubPrimary[0]?.icsea ?? null,
+        sec: a.schools.pubSecondary[0]?.name || '', secIcsea: a.schools.pubSecondary[0]?.icsea ?? null,
+        station: a.near.station?.d ?? null, supermarket: a.near.supermarket?.d ?? null,
+        hazards: Object.entries(a.hazards).filter(([, v]) => v).map(([k]) => k).join(', '), saved: new Date().toISOString().slice(0, 10) });
+      if (list.length > 8) list.shift();
+    }
+    saveProfile(); renderResults();
+  }
+
+  function addressCompareHTML() {
+    const L_ = S.profile.addresses || [];
+    if (!L_.length) return '';
+    const row = (lbl, f) => `<tr><th scope="row">${esc(lbl)}</th>${L_.map((x) => `<td>${f(x)}</td>`).join('')}</tr>`;
+    return `<h3 style="margin-top:18px">Saved addresses</h3><div class="cmp-wrap"><table class="cmp">
+      <thead><tr><th></th>${L_.map((x, i) => `<th scope="col"><button type="button" class="linkish" data-addr="${i}">${esc(x.label.split(',')[0])}</button> <button type="button" class="star" data-addr-del="${i}" aria-label="Remove saved address">★</button></th>`).join('')}</tr></thead>
+      <tbody>
+        ${row('Suburb', (x) => esc(x.suburb))}
+        ${row('Address score', (x) => (x.score == null ? '—' : Math.round(x.score)))}
+        ${row('Block', (x) => (x.lot ? `${F.num(x.lot)} m²` : '—'))}
+        ${row('Zoning', (x) => esc(x.rcode || '—'))}
+        ${row('Noise', (x) => (x.noise < 0.2 ? 'Quiet' : x.noise < 0.6 ? 'Some' : 'Noisy'))}
+        ${S.profile.workplaces.map((w, i) => row(`Peak drive W${i + 1}`, (x) => (x.times?.[i] == null ? '—' : F.min(x.times[i])))).join('')}
+        ${row('Public primary', (x) => `${esc(x.pri)}${x.priIcsea ? ` (${x.priIcsea})` : ''}`)}
+        ${row('Public high', (x) => `${esc(x.sec)}${x.secIcsea ? ` (${x.secIcsea})` : ''}`)}
+        ${row('Train station', (x) => F.dist(x.station))}
+        ${row('Supermarket', (x) => F.dist(x.supermarket))}
+        ${row('Hazards', (x) => esc(x.hazards || 'None found'))}
+        ${row('Checked', (x) => esc(x.saved))}
+      </tbody></table></div><p class="hint">Scores were worked out with your settings on the day you saved them. Tap an address to check it again.</p>`;
   }
 
   // ------------------------------------------------------------------ selection, sheet, wiring
@@ -1024,6 +1431,13 @@
     rb.addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.star) { toggleStar(b.dataset.star); return; }
+      if (b.id === 'addr-close') { S.selected = S.addr.prev || null; S.addr = null; if (addrLayer) map.removeLayer(addrLayer); renderResults(); restyle(); return; }
+      if (b.id === 'addr-save') { saveAddress(); return; }
+      if (b.id === 'addr-print') { setSheet('full'); setTimeout(() => window.print(), 300); return; }
+      if (b.dataset.addr != null) { const x = S.profile.addresses[+b.dataset.addr]; openAddress(x.lat, x.lon, x.label); return; }
+      if (b.dataset.addrDel != null) { S.profile.addresses.splice(+b.dataset.addrDel, 1); saveProfile(); renderResults(); return; }
+      if (b.dataset.sal && S.addr) { S.addr = null; if (addrLayer) map.removeLayer(addrLayer); }
+      if (b.dataset.check) { const [la, lo] = b.dataset.check.split(',').map(Number); openAddress(la, lo, b.dataset.label); return; }
       if (b.dataset.home) showHome(b.dataset.home);
       else if (b.id === 'more-homes') { S.homesShown += 40; renderResults(); }
       else if (b.dataset.sal) select(b.dataset.sal);

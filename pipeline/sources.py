@@ -355,7 +355,9 @@ def airport_noise():
         lvl = g[fld].astype(str).str.extract(r"(\d+)")[0].astype(float)
         if lvl.notna().any():
             g = g[lvl >= 20]
-    return g[["geometry"]]
+    out = g[["geometry"]].copy()
+    out.attrs["url"] = url
+    return out
 
 
 def _latest_layer(service, pattern, skip=None):
@@ -381,8 +383,9 @@ def bushfire():
     url, nm = _latest_layer("Bush_Fire_Prone_Areas", r"bush ?fire prone areas?\b.*?OBRM-0*(\d+)",
                             skip="designated|planning")
     g = arcgis_query(url, bbox=C.BBOX, out_fields="objectid", max_offset=0.0001, page=1000)
-    g.attrs["layer"] = nm
-    return g[["geometry"]]
+    out = g[["geometry"]].copy()
+    out.attrs.update(layer=nm, url=url)
+    return out
 
 
 def flood():
@@ -419,8 +422,9 @@ def flood():
         g = g[g.geometry.notna() & g.geometry.geom_type.isin(["Polygon", "MultiPolygon"])]
         if len(g):
             print(f"  using {nm} layer {lid}: {lname}")
-            g.attrs["layer"] = lname
-            return g[["geometry"]]
+            out = g[["geometry"]].copy()
+            out.attrs.update(layer=lname, url=f"{C.SLIP}/{nm}/MapServer/{lid}")
+            return out
     raise RuntimeError("floodplain layer not found")
 
 

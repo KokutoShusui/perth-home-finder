@@ -241,8 +241,9 @@ def main():
     ]:
         g = step(name, fn, label=label, cache_dir=cd)
         if g is not None:
-            if g.attrs.get("layer"):
-                META["sources"][name]["layer"] = g.attrs["layer"]
+            for k in ("layer", "url"):
+                if g.attrs.get(k):
+                    META["sources"][name][k] = g.attrs[k]
             homes.inside(key, g)
             specs[out] = (key, "mean")
 
