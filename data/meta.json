@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-12",
+ "generated": "2026-12-13",
  "sources": {
   "boundaries": {
    "label": "ABS suburbs and council areas (ASGS 2021)",
@@ -29,12 +29,12 @@
   "osm_places": {
    "label": "OpenStreetMap shops, services, parks and stations",
    "ok": true,
-   "as_of": "2026-12-12"
+   "as_of": "2026-12-13"
   },
   "osm_roads_rail": {
    "label": "OpenStreetMap main roads, rail, coast and river",
    "ok": true,
-   "as_of": "2026-12-12"
+   "as_of": "2026-12-13"
   },
   "schools": {
    "label": "ACARA school profile and locations (ICSEA, enrolments)",
@@ -44,24 +44,27 @@
   "airport_noise": {
    "label": "Perth Airport noise contours, ANEF 20+ (SPP 5.1)",
    "ok": true,
-   "as_of": "2026-12-12"
+   "as_of": "2026-12-13",
+   "url": "https://public-services.slip.wa.gov.au/public/rest/services/SLIP_Public_Services/Property_and_Planning/MapServer/77"
   },
   "bushfire": {
    "label": "Bush Fire Prone Areas (DFES / OBRM)",
    "ok": true,
-   "as_of": "2026-12-12",
-   "layer": "Bushfire Prone Areas (OBRM-026)"
+   "as_of": "2026-12-13",
+   "layer": "Bushfire Prone Areas (OBRM-026)",
+   "url": "https://public-services.slip.wa.gov.au/public/rest/services/SLIP_Public_Services/Bush_Fire_Prone_Areas/MapServer/23"
   },
   "flood": {
    "label": "Floodplain mapping (DWER)",
    "ok": true,
-   "as_of": "2026-12-12",
-   "layer": "FPM 1 in 100 (1%) AEP Floodway and Flood Fringe Area (DWER-014)"
+   "as_of": "2026-12-13",
+   "layer": "FPM 1 in 100 (1%) AEP Floodway and Flood Fringe Area (DWER-014)",
+   "url": "https://public-services.slip.wa.gov.au/public/rest/services/SLIP_Public_Services/Water/MapServer/23"
   },
   "infrastructure": {
    "label": "New and planned train stations (METRONET, curated list)",
    "ok": true,
-   "as_of": "2026-12-12"
+   "as_of": "2026-12-13"
   },
   "census": {
    "label": "ABS Census 2021 (population, ages, homes, tenure)",
@@ -76,12 +79,12 @@
   "drive_times": {
    "label": "Driving times (OSRM on OpenStreetMap roads, off-peak)",
    "ok": true,
-   "as_of": "2026-12-12"
+   "as_of": "2026-12-13"
   },
   "postcodes": {
    "label": "ABS postcode areas",
    "ok": true,
-   "as_of": "2026-12-12"
+   "as_of": "2026-12-13"
   },
   "ato_income": {
    "label": "ATO median taxable income by postcode",
