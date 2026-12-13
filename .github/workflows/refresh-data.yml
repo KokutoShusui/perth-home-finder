@@ -27,6 +27,7 @@ jobs:
       - name: Build data
         env:
           DOMAIN_API_KEY: ${{ secrets.DOMAIN_API_KEY }}
+          TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
         run: |
           set -o pipefail
           python pipeline/build.py --out data 2>&1 | tee build.log

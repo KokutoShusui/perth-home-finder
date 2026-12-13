@@ -330,6 +330,15 @@ def main():
     if dt_ is not None:
         for j, k in enumerate(C.WORKPLACES):
             sal[f"drive_{k}_min"] = dt_[:, j]
+    if os.environ.get("TOMTOM_API_KEY", "").strip():
+        pk = step("peak_times", SRC.peak_drive_times, pts, dests,
+                  label="Peak drive times (TomTom traffic history, Tuesday 8am)", cache_dir=None)
+        if pk is not None:
+            for j, k in enumerate(C.WORKPLACES):
+                sal[f"peak_{k}_min"] = pk[:, j]
+            if dt_ is not None:
+                ratio = pk / np.where(dt_ > 1, dt_, np.nan)
+                META["peak_ratio"] = round(float(np.nanmedian(ratio)), 3)
     META["workplaces"] = C.WORKPLACES
 
     # --- prices (optional, Domain API)

@@ -193,7 +193,8 @@
       let t = null;
       if (w.custom) t = S.profile.customTimes[w.id]?.[p.sal_code];
       else t = p[`drive_${w.id}_min`];
-      if (t != null) out.push({ w, offpeak: t, peak: t * S.profile.peakFactor });
+      const measured = w.custom ? null : p[`peak_${w.id}_min`];
+      if (t != null) out.push({ w, offpeak: t, peak: measured ?? t * S.profile.peakFactor, measured: measured != null });
     }
     return out;
   }
@@ -600,7 +601,7 @@
           <label for="peak">Peak-hour traffic factor</label><output id="o-peak">×${p.peakFactor.toFixed(2)}</output>
           <input id="peak" type="range" min="1" max="2" step="0.05" value="${p.peakFactor}">
         </div>
-        <p class="hint">Drive times come from OpenStreetMap routing without traffic. The factor scales them to an estimated peak-hour time.</p>`,
+        <p class="hint">${S.meta.peak_ratio ? `Built-in workplaces use real weekday 8am drive times from TomTom traffic history. The factor only applies to workplaces you add and to the address check, which uses the typical Perth ratio of ×${S.meta.peak_ratio.toFixed(2)}.` : 'Drive times come from OpenStreetMap routing without traffic. The factor scales them to an estimated peak-hour time.'}</p>`,
         p.workplaces.map((w, i) => `W${i + 1} ${w.label.split(/[,/]/)[0]}`).join(' · '))}
       ${group('homes', 'Homes for sale', false, `
         ${S.listings ? `<p class="hint">${S.listings.count.toLocaleString('en-AU')} Perth houses for sale from Domain, updated ${esc(when(S.listings.generated))}.</p>` : '<p class="hint">Live listings switch on once a free Domain API key is added. Until then, each suburb page links to current listings on Domain, realestate.com.au and REIWA.</p>'}
@@ -1315,7 +1316,7 @@ out geom tags;`;
     p.best_catholic_icsea_5km = s.catholic[0]?.icsea ?? null; p.best_independent_icsea_5km = s.independent[0]?.icsea ?? null;
     if (s.pubSecondary[0]) p.top_courses_public_secondary = s.pubSecondary[0].top_courses || 0;
     p.best_top_courses_10km = s.topAtar.length ? s.topAtar[0].top_courses : 0;
-    const times = a.routes.map((t) => (t == null ? null : t * S.profile.peakFactor));
+    const times = a.routes.map((t) => (t == null ? null : t * (S.meta.peak_ratio || S.profile.peakFactor)));
     if (times.some((t) => t != null)) p.commute_worst = Math.max(...times.filter((t) => t != null));
     const r = scoreProps(p);
     r.p = p;

@@ -446,6 +446,36 @@ def drive_times(points, dests, batch=80):
     return out
 
 
+# ---------------------------------------------------------------- peak drive times (TomTom, optional)
+def peak_drive_times(points, dests):
+    """Weekday 8am drive times from TomTom's traffic history. Needs env TOMTOM_API_KEY (free tier:
+    20,000 routing requests a month; one run uses suburbs x workplaces requests).
+    points, dests: lists of (lon, lat). Returns minutes array [n, len(dests)]."""
+    import datetime as dt
+    key = os.environ.get("TOMTOM_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("TOMTOM_API_KEY not set (free key from my.tomtom.com)")
+    today = dt.date.today()
+    tue = today + dt.timedelta(days=(1 - today.weekday()) % 7 or 7)  # next Tuesday
+    depart = f"{tue.isoformat()}T08:00:00+08:00"
+    out = np.full((len(points), len(dests)), np.nan)
+    fails = 0
+    for i, (x, y) in enumerate(points):
+        for j, (dx, dy) in enumerate(dests):
+            url = (f"https://api.tomtom.com/routing/1/calculateRoute/"
+                   f"{y:.5f},{x:.5f}:{dy:.5f},{dx:.5f}/json")
+            try:
+                r = get(url, params={"key": key, "departAt": depart, "traffic": "true",
+                                     "travelMode": "car", "routeType": "fastest"})
+                out[i, j] = r.json()["routes"][0]["summary"]["travelTimeInSeconds"] / 60.0
+            except Exception as e:
+                fails += 1
+                if fails > 20:
+                    raise RuntimeError(f"TomTom failing repeatedly: {e}")
+            time.sleep(0.25)  # stay under 5 requests a second
+    return out
+
+
 # ---------------------------------------------------------------- prices (Domain API, optional)
 def domain_prices(subs):
     """subs: DataFrame with name, postcode. Needs env DOMAIN_API_KEY. Returns per-suburb medians."""
