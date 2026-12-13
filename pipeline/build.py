@@ -188,6 +188,7 @@ def main():
     if "d_coast" in homes.metrics:
         # "beach" means the ocean coast; river beaches count under the river measure instead
         homes.metrics["d_beach"] = homes.metrics["d_coast"] + 100
+        specs["dist_beach_m"] = ("d_beach", "median")
 
     # --- schools
     sch = step("schools", SRC.schools, label="ACARA school profile and locations (ICSEA, enrolments)",
@@ -379,15 +380,30 @@ def write(sal, out):
     sal = sal.copy()
     sal["geometry"] = sal.to_crs(C.METRIC_CRS).geometry.simplify(12).to_crs(4326)
     drop = {"area_m2"}
+    # If a source failed this run, keep last run's values for the measures it would have produced,
+    # so one flaky server doesn't silently remove a measure from the map.
+    prev, carried = {}, set()
+    try:
+        old = json.load(open(os.path.join(out, "suburbs.geojson")))
+        prev = {f["properties"].get("sal_code"): f["properties"] for f in old["features"]}
+    except Exception:
+        pass
     feats = []
     for _, r in sal.iterrows():
         props = {k: clean(v, k) for k, v in r.items() if k not in drop and k != "geometry"}
+        for k, v in prev.get(props.get("sal_code"), {}).items():
+            if v is not None and props.get(k) is None:
+                props[k] = v
+                carried.add(k)
         props["area_km2"] = round(r["area_m2"] / 1e6, 2)
         geom = json.loads(gpd.GeoSeries([r.geometry]).to_json())["features"][0]["geometry"]
         geom = round_coords(geom)
         feats.append({"type": "Feature", "properties": props, "geometry": geom})
     json.dump({"type": "FeatureCollection", "features": feats},
               open(os.path.join(out, "suburbs.geojson"), "w"), separators=(",", ":"))
+    if carried:
+        META["carried_over"] = sorted(carried)
+        print("Kept last run's values for:", ", ".join(sorted(carried)))
     json.dump(META, open(os.path.join(out, "meta.json"), "w"), indent=1)
     ok = [k for k, v in META["sources"].items() if v["ok"]]
     bad = [k for k, v in META["sources"].items() if not v["ok"]]
