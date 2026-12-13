@@ -1304,36 +1304,117 @@
   }
 
   // ------------------------------------------------------------------ search
-  let searchTimer;
+  // ---- search: suburbs from the map data, street addresses from Esri's Australian address
+  // service (G-NAF based, suggestions as you type), with Photon (OpenStreetMap) as a fallback.
+  let searchTimer, searchSeq = 0;
+  const ESRI = 'https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer';
+  const PERTH_EXT = JSON.stringify({ xmin: 115.55, ymin: -32.6, xmax: 116.45, ymax: -31.4, spatialReference: { wkid: 4326 } });
+  // "3/18 Thomas St" or "Unit 3, 18 Thomas St" → search "18 Thomas St", keep "Unit 3" for the label
+  function splitUnit(q) {
+    let m = q.match(/^\s*(?:unit|u|apt|apartment|villa|townhouse|lot)?\s*([0-9]+[a-z]?)\s*\/\s*(\d.*)$/i);
+    if (m) return { unit: m[1], q: m[2] };
+    m = q.match(/^\s*(?:unit|u|apt|apartment|villa|townhouse)\s*([0-9]+[a-z]?)\s*,?\s+(\d.*)$/i);
+    if (m) return { unit: m[1], q: m[2] };
+    return { unit: null, q };
+  }
+  const shortAddr = (t) => t.replace(/, (AUS|Australia)$/, '').replace(/, Perth, Western Australia, (\d{4})$/, ' WA $1').replace(/, Western Australia, (\d{4})$/, ' WA $1');
+  function suburbMatches(q) {
+    const ql = q.toLowerCase();
+    const starts = S.feats.filter((f) => f.properties.name.toLowerCase().startsWith(ql));
+    const has = S.feats.filter((f) => !f.properties.name.toLowerCase().startsWith(ql) && f.properties.name.toLowerCase().includes(ql));
+    return [...starts, ...has].slice(0, 4);
+  }
+  function renderSearchBox(q, subs, addrs, state) {
+    const box = $('#search-results');
+    const coord = q.match(/^\s*(-3[12]\.\d+)\s*,\s*(11[56]\.\d+)\s*$/);
+    let html = '';
+    if (coord) html += `<button type="button" data-ll="${coord[1]},${coord[2]}">Check this point<small>${esc(coord[1])}, ${esc(coord[2])}</small></button>`;
+    const subNames = new Set(subs.map((f) => f.properties.name.toLowerCase()));
+    const addrHtml = addrs.map((a, i) => subNames.has(a.label.toLowerCase()) ? '' : `<button type="button" data-sug="${i}"><span class="ic" aria-hidden="true">⌂</span>${esc(a.label)}<small>${esc(a.sub)}</small></button>`).join('');
+    const subHtml = subs.map((f) => `<button type="button" data-sal="${f.properties.sal_code}"><span class="ic" aria-hidden="true">◱</span>${esc(f.properties.name)}<small>Suburb · ${esc(f.properties.lga)}</small></button>`).join('');
+    html += /\d/.test(q) ? addrHtml + subHtml : subHtml + addrHtml;
+    if (state === 'loading' && !addrs.length) html += '<button type="button" disabled>Looking up addresses…</button>';
+    if (state === 'none' && !subs.length && !coord) html += '<button type="button" disabled>No Perth address found. Check the street number and suburb.</button>';
+    if (state === 'error' && !subs.length) html += '<button type="button" disabled>Address search is unavailable right now. Try again shortly.</button>';
+    box.innerHTML = html; box.hidden = !html;
+    box._addrs = addrs;
+  }
+  async function suggestAddresses(q) {
+    const { unit, q: sq } = splitUnit(q);
+    try {
+      const u = `${ESRI}/suggest?f=json&countryCode=AUS&maxSuggestions=6&category=${encodeURIComponent('Address,Street Name,Postal,Populated Place')}&searchExtent=${encodeURIComponent(PERTH_EXT)}&location=115.86,-31.95&text=${encodeURIComponent(sq)}`;
+      const j = await (await fetch(u)).json();
+      if (j.error) throw new Error(j.error.message);
+      return (j.suggestions || []).filter((x) => !x.isCollection).map((x) => {
+        const t = shortAddr(x.text); const parts = t.split(', ');
+        return { src: 'esri', text: x.text, magicKey: x.magicKey, unit,
+          label: (unit ? `Unit ${unit}/` : '') + parts[0], sub: parts.slice(1).join(', ') };
+      });
+    } catch (e) {
+      // fallback: Photon (OpenStreetMap). Streets and places are reliable; house numbers are patchy.
+      const u = `https://photon.komoot.io/api/?limit=5&lang=en&bbox=115.55,-32.6,116.45,-31.4&q=${encodeURIComponent(sq)}`;
+      const j = await (await fetch(u)).json();
+      return (j.features || []).map((f) => {
+        const p = f.properties;
+        const line1 = [p.housenumber, p.street || p.name].filter(Boolean).join(' ') || p.name || '';
+        return { src: 'photon', lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], unit,
+          label: (unit ? `Unit ${unit}/` : '') + line1, sub: [p.district || p.city, p.postcode].filter(Boolean).join(' ') };
+      });
+    }
+  }
   function onSearchInput() {
     clearTimeout(searchTimer);
     const q = $('#search-input').value.trim();
-    const box = $('#search-results');
-    if (q.length < 2) { box.hidden = true; return; }
-    const ql = q.toLowerCase();
-    const subs = S.feats.filter((f) => f.properties.name.toLowerCase().startsWith(ql)).slice(0, 5);
-    const html = subs.map((f) => `<button type="button" data-sal="${f.properties.sal_code}">${esc(f.properties.name)}<small>Suburb · ${esc(f.properties.lga)}</small></button>`).join('')
-      + `<button type="button" data-geocode="1">Search for the address “${esc(q)}”<small>Press Enter to search</small></button>`;
-    box.innerHTML = html; box.hidden = false;
+    if (q.length < 2) { $('#search-results').hidden = true; return; }
+    const subs = suburbMatches(q);
+    const looksAddress = /\d/.test(q) || q.length >= 4;
+    renderSearchBox(q, subs, [], looksAddress ? 'loading' : 'idle');
+    if (!looksAddress) return;
+    const seq = ++searchSeq;
+    searchTimer = setTimeout(async () => {
+      try {
+        const addrs = await suggestAddresses(q);
+        if (seq !== searchSeq) return;
+        renderSearchBox(q, subs, addrs, addrs.length ? 'ok' : 'none');
+      } catch (e) {
+        if (seq === searchSeq) renderSearchBox(q, subs, [], 'error');
+      }
+    }, 250);
   }
-  async function geocode(q) {
+  async function chooseAddress(a) {
     const box = $('#search-results');
-    box.innerHTML = '<button type="button" disabled>Searching…</button>'; box.hidden = false;
-    try {
-      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&countrycodes=au&bounded=1&viewbox=115.55,-31.40,116.45,-32.60&q=${encodeURIComponent(q)}`;
-      const r = await fetch(url, { headers: { Accept: 'application/json' } });
-      const j = await r.json();
-      if (!j.length) { box.innerHTML = '<button type="button" disabled>No Perth address found. Try adding the suburb name.</button>'; return; }
-      box.innerHTML = j.map((x, i) => `<button type="button" data-hit="${i}">${esc(x.display_name.split(',').slice(0, 3).join(','))}<small>${esc(x.display_name.split(',').slice(3, 5).join(','))}</small></button>`).join('');
-      box._hits = j;
-    } catch (e) {
-      box.innerHTML = '<button type="button" disabled>Address search is unavailable right now. Try again shortly.</button>';
+    box.hidden = true;
+    let lat = a.lat, lon = a.lon, label = `${a.label}, ${a.sub}`;
+    if (a.src === 'esri') {
+      const u = `${ESRI}/findAddressCandidates?f=json&outSR=4326&maxLocations=1&outFields=Addr_type&singleLine=${encodeURIComponent(a.text)}&magicKey=${encodeURIComponent(a.magicKey)}`;
+      try {
+        const j = await (await fetch(u)).json();
+        const c = j.candidates?.[0];
+        if (!c) throw new Error('not found');
+        lat = c.location.y; lon = c.location.x;
+        const t = shortAddr(c.address).split(', ');
+        label = (a.unit ? `Unit ${a.unit}/` : '') + t[0] + (t[1] ? `, ${t[1]}` : '');
+      } catch (e) {
+        renderSearchBox($('#search-input').value.trim(), [], [], 'error'); return;
+      }
     }
-  }
-  function goToAddress(hit) {
-    $('#search-results').hidden = true;
     if (addrMarker) { map.removeLayer(addrMarker); addrMarker = null; }
-    openAddress(+hit.lat, +hit.lon, hit.display_name.split(',').slice(0, 2).join(',').trim());
+    $('#search-input').blur();
+    openAddress(+lat, +lon, label);
+  }
+  // Enter / Go on the keyboard: exact suburb → open it; otherwise the best address match
+  async function geocode(q) {
+    const exact = S.feats.find((f) => f.properties.name.toLowerCase() === q.toLowerCase());
+    if (exact) { $('#search-results').hidden = true; $('#search-input').blur(); select(exact.properties.sal_code); return; }
+    const coord = q.match(/^\s*(-3[12]\.\d+)\s*,\s*(11[56]\.\d+)\s*$/);
+    if (coord) { $('#search-results').hidden = true; openAddress(+coord[1], +coord[2], 'Selected point'); return; }
+    const box = $('#search-results');
+    if (box._addrs?.length && !box.hidden) { chooseAddress(box._addrs[0]); return; }
+    renderSearchBox(q, suburbMatches(q), [], 'loading');
+    try {
+      const addrs = await suggestAddresses(q);
+      if (addrs.length) chooseAddress(addrs[0]); else renderSearchBox(q, suburbMatches(q), [], 'none');
+    } catch (e) { renderSearchBox(q, [], [], 'error'); }
   }
   function pointIn(pt, geom) {
     const polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.type === 'MultiPolygon' ? geom.coordinates : [];
@@ -1701,7 +1782,7 @@ out geom tags;`;
         <a class="btn" href="${sv}" target="_blank" rel="noopener">Street View</a>
         ${A.suburb ? `<button class="btn" data-sal="${A.suburb.properties.sal_code}">Suburb details</button>` : ''}
       </div>
-      <p class="hint print-only">Perth Home Finder · ${new Date().toLocaleDateString('en-AU')} · Sources: OpenStreetMap, Landgate, Government of WA, ACARA, ABS, ATO.</p>`;
+      <p class="hint print-only">Perth Home Finder · ${new Date().toLocaleDateString('en-AU')} · Sources: OpenStreetMap, Landgate, Government of WA, ACARA, ABS, ATO, ACECQA; address search by Esri.</p>`;
   }
 
   function saveAddress() {
@@ -1873,9 +1954,9 @@ out geom tags;`;
     $('#search-results').addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
       const box = $('#search-results');
-      if (b.dataset.sal) { box.hidden = true; select(b.dataset.sal); }
-      else if (b.dataset.geocode) geocode($('#search-input').value.trim());
-      else if (b.dataset.hit != null) goToAddress(box._hits[+b.dataset.hit]);
+      if (b.dataset.sal) { box.hidden = true; $('#search-input').blur(); select(b.dataset.sal); }
+      else if (b.dataset.sug != null) chooseAddress(box._addrs[+b.dataset.sug]);
+      else if (b.dataset.ll) { const [la, lo] = b.dataset.ll.split(','); box.hidden = true; openAddress(+la, +lo, 'Selected point'); }
     });
     document.addEventListener('click', (e) => { if (!e.target.closest('#search')) $('#search-results').hidden = true; });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('#search-results').hidden = true; if (S.picking) cancelPick(); } });
