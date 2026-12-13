@@ -27,6 +27,8 @@ RATING = {"Exceeding NQS": 3, "Meeting NQS": 2, "Working Towards NQS": 1, "Signi
 
 
 def words(s):
+    if not isinstance(s, str):
+        return set()
     return {w for w in re.sub(r"[^a-z0-9 ]+", " ", (s or "").lower()).split() if w not in GENERIC and len(w) > 1}
 
 
@@ -77,7 +79,7 @@ def place(services, sal_points, osm_childcare, bbox, max_lookups=1800):
         cache = json.load(open(CACHE))
     except Exception:
         cache = {}
-    osm = [(words(n), la, lo) for n, la, lo in osm_childcare if n]
+    osm = [(words(n), la, lo) for n, la, lo in osm_childcare if isinstance(n, str) and n]
     lookups, placed = 0, []
     x0, y0, x1, y1 = bbox
     for s in services:

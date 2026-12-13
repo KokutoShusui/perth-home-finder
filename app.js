@@ -55,7 +55,9 @@
 
     ['commute_worst', 'commute', 'Longer of your commutes (peak estimate)', -1, 'min', 1, 'drive_times'],
 
-    ['dist_childcare_m', 'family', 'Nearest childcare or kindy', -1, 'dist', 1, 'osm_places'],
+    ['dist_childcare_m', 'family', 'Nearest childcare or kindy', -1, 'dist', 1, 'osm_places', undefined, 'dist_good_ldc_m'],
+    ['dist_good_ldc_m', 'family', 'Nearest long day care rated Meeting or Exceeding', -1, 'dist', 1, 'childcare'],
+    ['ldc_places_2km', 'family', 'Long day care places within 2 km', 1, 'dec', 0.5, 'childcare'],
     ['dist_playground_m', 'family', 'Nearest playground', -1, 'dist', 1, 'osm_places'],
     ['playgrounds_1km', 'family', 'Playgrounds within 1 km', 1, 'dec', 0.7, 'osm_places'],
     ['dist_park_m', 'family', 'Nearest park or reserve', -1, 'dist', 1, 'mesh_blocks'],
@@ -141,6 +143,7 @@
     addresses: [],
     notes: {},
     areas: {},
+    family: null, // filled from FAMILY_DEFAULT
   };
 
   // ------------------------------------------------------------------ state
@@ -155,6 +158,7 @@
     let p = null;
     try { p = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch (e) { p = null; }
     const base = JSON.parse(JSON.stringify(DEFAULT_PROFILE));
+    base.family = { ...FAMILY_DEFAULT, pick: {} };
     base.workplaces = Object.entries(meta.workplaces || {}).map(([id, w]) => ({ id, label: w.label, lat: w.lat, lon: w.lon, custom: false }));
     if (!p || (p.v !== 1 && p.v !== 2)) return base;
     if (p.v === 1) {
@@ -168,7 +172,13 @@
       addresses: Array.isArray(p.addresses) ? p.addresses : [],
       notes: p.notes && typeof p.notes === 'object' ? p.notes : {},
       areas: p.areas && typeof p.areas === 'object' ? p.areas : {},
+      family: { ...FAMILY_DEFAULT, ...(p.family || {}), pick: { ...(p.family?.pick || {}) } },
       workplaces: p.workplaces && p.workplaces.length ? p.workplaces : base.workplaces };
+  }
+  function keepScroll(fn) {
+    const el = $('#results-body'); const y = el ? el.scrollTop : 0;
+    fn();
+    if (el) el.scrollTop = y;
   }
   function saveProfile() {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(S.profile)); } catch (e) { /* storage unavailable */ }
@@ -607,6 +617,22 @@
         ${S.listings ? `<p class="hint">${S.listings.count.toLocaleString('en-AU')} Perth houses for sale from Domain, updated ${esc(when(S.listings.generated))}.</p>` : '<p class="hint">Live listings switch on once a free Domain API key is added. Until then, each suburb page links to current listings on Domain, realestate.com.au and REIWA.</p>'}
         <label class="check"><input type="checkbox" id="h-pass" ${p.homes.onlyPassing ? 'checked' : ''}><span>Only in suburbs that pass my must-haves</span></label>
         <label class="check"><input type="checkbox" id="h-needland" ${p.homes.needLand ? 'checked' : ''}><span>Hide listings that don’t state a land size</span></label>`, S.listings ? 'Live from Domain' : 'Not connected')}
+      ${(() => { const k = p.family; const opt = (v, cur, l) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`;
+        return group('kids', 'Kids and costs', false, `
+        <p class="hint">Used for the kids' pathway (daycare to Year 12) on each suburb and address. Stays on this device.</p>
+        <div class="grid2">
+          <div><label for="k-income">Family income (before tax)</label><input id="k-income" type="number" inputmode="numeric" step="5000" min="0" value="${k.income}"></div>
+          <div><label for="k-kids">Children</label><input id="k-kids" type="number" inputmode="numeric" min="1" max="4" value="${k.kids}"></div>
+          <div><label for="k-days">Daycare days a week</label><input id="k-days" type="number" inputmode="numeric" min="0" max="5" value="${k.careDays}"></div>
+          <div><label for="k-fee">Daycare fee per day ($)</label><input id="k-fee" type="number" inputmode="numeric" min="0" step="5" value="${k.dailyFee}"></div>
+          <div><label for="k-start">Start daycare at age</label><select id="k-start">${opt(0, k.startAge, 'Under 1')}${opt(1, k.startAge, '1')}${opt(2, k.startAge, '2')}${opt(3, k.startAge, '3')}</select></div>
+          <div><label for="k-y1112">Years 11–12 public course charges ($/yr)</label><input id="k-y1112" type="number" inputmode="numeric" min="0" step="50" value="${k.y1112}"></div>
+          <div><label for="k-primary">Primary school</label><select id="k-primary">${opt('public', k.primary, 'Public')}${opt('catholic', k.primary, 'Catholic')}${opt('independent', k.primary, 'Independent')}</select></div>
+          <div><label for="k-secondary">High school</label><select id="k-secondary">${opt('public', k.secondary, 'Public')}${opt('catholic', k.secondary, 'Catholic')}${opt('independent', k.secondary, 'Independent')}</select></div>
+        </div>
+        <label class="check"><input type="checkbox" id="k-work" ${k.bothWork ? 'checked' : ''}><span>Both parents work or study more than 48 hours a fortnight (100 subsidised hours instead of 72)</span></label>
+        <p class="hint">Child Care Subsidy at this income: ${ccsStd(k.income)}% for the eldest child${k.kids > 1 ? `, ${ccsHigher(k.income)}% for younger children` : ''} (${CCS.year} rates).</p>`,
+        `${k.careDays} days care · ${k.primary === k.secondary ? k.primary : `${k.primary} then ${k.secondary}`}`); })()}
       ${group('share', 'Share with your partner', false, `
         <p class="hint">Settings, shortlist, saved addresses and notes are saved on this device. Send them to your partner's phone as a link; opening it asks before replacing anything.</p>
         <div class="row" style="margin:8px 0"><button class="btn small primary" id="io-share">Share my setup</button><button class="btn small" id="io-copy">Copy as code</button><button class="btn small" id="io-load">Paste code</button><button class="btn small" id="io-reset">Start over</button></div>
@@ -627,6 +653,20 @@
   }
   function onSettingsChange(e) {
     const t = e.target, p = S.profile;
+    if (t.id && t.id.startsWith('k-')) {
+      const k = p.family, num = (min, max) => Math.max(min, Math.min(max, +t.value || 0));
+      if (t.id === 'k-income') k.income = num(0, 2e6);
+      else if (t.id === 'k-kids') k.kids = num(1, 4);
+      else if (t.id === 'k-days') k.careDays = num(0, 5);
+      else if (t.id === 'k-fee') k.dailyFee = num(0, 1000);
+      else if (t.id === 'k-start') k.startAge = num(0, 3);
+      else if (t.id === 'k-y1112') k.y1112 = num(0, 10000);
+      else if (t.id === 'k-primary') k.primary = t.value;
+      else if (t.id === 'k-secondary') k.secondary = t.value;
+      else if (t.id === 'k-work') k.bothWork = t.checked;
+      saveProfile(); keepScroll(renderResults); renderSettings();
+      return;
+    }
     if (t.dataset.sector) { p.sectors[t.dataset.sector] = t.checked; update(); syncOverlays(); }
     else if (t.dataset.deal) { p.deal[t.dataset.deal] = t.checked; update(); }
     else if (t.id === 'budget') { p.budgetMax = Math.max(0, +t.value || 0); update(); }
@@ -806,6 +846,8 @@
           ${row('Homes in quiet spots', (x) => x.p.quiet_share ?? null, F.pct, 1)}
           ${row('Public primary ICSEA', (x) => x.p.icsea_public_primary ?? null, F.num, 1)}
           ${row('Public high school ICSEA', (x) => x.p.icsea_public_secondary ?? null, F.num, 1)}
+          ${row('Kids, birth to Year 12 (per child)', (x) => x.p.rep_lat == null ? null : pathwayPlan(x.p.rep_lat, x.p.rep_lon, S.profile.family).total1, kfmt, -1)}
+          ${row('Long day care places within 2 km', (x) => x.p.ldc_places_2km ?? null, F.num, 1)}
           ${row('Median taxable income', (x) => x.p.median_taxable_income ?? null, F.money, 1)}
           ${row('Population growth', (x) => x.p.pop_growth_pa ?? null, F.pctpa, 1)}
           ${row('Bushfire-prone homes', (x) => x.p.share_bushfire ?? null, F.pct, -1)}
@@ -849,6 +891,186 @@
       ${(s.topAtar || []).filter((x) => !shown.has(x.id) && (showAll || (x.sector === 'Public' ? pr.public : x.sector === 'Catholic' ? pr.catholic : pr.independent))).slice(0, 2).map((x) => row('Strong ATAR results within 10 km', x)).join('')}
     </tbody></table>
     <p class="hint"><b>Top ATAR courses</b>: in how many Year 12 ATAR courses the school was listed by SCSA (2025) for having the highest share of students in the top 15% statewide. Perth Modern leads with 22; 10 or more is exceptional. WA stopped publishing school median ATARs in 2022, so this is the most recent official measure across all sectors. ICSEA measures students' socio-educational advantage (average 1,000). NAPLAN results and finances are on each school's My School page. WA doesn't publish public school intake zones as open data, and the nearest school isn't always the intake school, so check each school's intake area before you buy.</p>`;
+  }
+
+  // ---- kids' pathway: daycare → kindy → primary → high school, with costs
+  // Child Care Subsidy 2026–27 (education.gov.au): hourly cap for centre-based day care below school age,
+  // standard rate 90% up to $88,520 falling 1% per $5,000 to 0% at $538,520; higher rate for second and
+  // younger children aged 5 or under. 72 subsidised hours a fortnight for everyone (3 Day Guarantee),
+  // 100 hours with more than 48 hours of work or study a fortnight.
+  const CCS = { year: '2026–27', cap: 15.19, hrsDay: 10, weeks: 48 };
+  function ccsStd(inc) {
+    if (inc <= 88520) return 90;
+    if (inc >= 538520) return 0;
+    return Math.max(0, 90 - Math.ceil((inc - 88520) / 5000));
+  }
+  function ccsHigher(inc) {
+    if (inc <= 146437) return 95;
+    if (inc < 191437) return 95 - Math.ceil((inc - 146437) / 3000);
+    if (inc < 270727) return 80;
+    if (inc < 360727) return 80 - Math.ceil((inc - 270727) / 3000);
+    if (inc < 370727) return 50;
+    return ccsStd(inc);
+  }
+  // WA public schools: voluntary contribution capped at $60 (K–6) and $235 (Years 7–10); Year 11–12 course charges vary.
+  const PUBLIC_COST = { kindy: 60, primary: 60, mid: 235 };
+  // Catholic primary defaults from 2026 CEWA school fee schedules (tuition + levies, roughly $1.6k–2.6k a year)
+  const CATHOLIC_DEFAULT = { kindy: 1300, primary: 2200 };
+  const FAMILY_DEFAULT = { income: 200000, kids: 1, careDays: 3, dailyFee: 149, startAge: 1, bothWork: true,
+    primary: 'public', secondary: 'public', y1112: 400, pick: {} };
+
+  function careCost(fam, days, higher) {
+    days = Math.max(0, Math.min(5, days));
+    if (!days) return { gross: 0, ccs: 0, net: 0, rate: 0 };
+    const hourly = fam.dailyFee / CCS.hrsDay;
+    const subsidised = Math.min(days * CCS.hrsDay, (fam.bothWork ? 100 : 72) / 2);
+    const rate = (higher ? ccsHigher(fam.income) : ccsStd(fam.income)) / 100;
+    const gross = days * fam.dailyFee * CCS.weeks;
+    const ccs = rate * Math.min(hourly, CCS.cap) * subsidised * CCS.weeks;
+    return { gross, ccs, net: gross - ccs, rate };
+  }
+  function feeMedians() {
+    if (S._feeMed) return S._feeMed;
+    const med = (a) => { a = a.filter((x) => x).sort((x, y) => x - y); return a.length ? a[Math.floor(a.length / 2)] : null; };
+    const by = (sec, k) => med(S.schools.filter((s) => s.sector === sec).map((s) => s[k]));
+    S._feeMed = { Catholic: { y7: by('Catholic', 'fee_y7'), y12: by('Catholic', 'fee_y12') },
+      Independent: { y7: by('Independent', 'fee_y7'), y12: by('Independent', 'fee_y12') } };
+    return S._feeMed;
+  }
+  const SECTOR_OF = { public: 'Public', catholic: 'Catholic', independent: 'Independent' };
+  // candidate schools for a level and sector near a point; public = nearest non-selective school
+  function pathwaySchools(lat, lon, level, sector) {
+    const re = level === 'primary' ? /primary|combined/i : /secondary|combined/i;
+    const sec = SECTOR_OF[sector];
+    return S.schools.filter((s) => s.sector === sec && re.test(s.type || '') && !(sector === 'public' && SELECTIVE.has(s.name)))
+      .map((s) => ({ ...s, d: distM([lat, lon], [s.lat, s.lon]) }))
+      .filter((s) => s.d <= (sector === 'public' ? 8000 : 12000))
+      .sort((a, b) => a.d - b.d);
+  }
+  function pickSchool(lat, lon, level, sector) {
+    const list = pathwaySchools(lat, lon, level, sector);
+    if (sector === 'public') return { list: list.slice(0, 2), pick: list[0] || null };
+    const fam = S.profile.family;
+    const want = fam.pick?.[`${level}:${sector}`];
+    // default: nearest school with published fees (mainstream K–12 or secondary), else nearest
+    const pick = list.find((s) => s.id === want) || list.find((s) => s.fee_y7) || list[0] || null;
+    return { list: list.slice(0, 10), pick };
+  }
+  // yearly fee for a stage at a school; est = true when estimated rather than published
+  function schoolFee(s, sector, stage) {
+    const fam = S.profile.family;
+    if (sector === 'public') {
+      if (stage === 'kindy') return { fee: PUBLIC_COST.kindy, est: false, how: 'Free kindy (15 hours a week); voluntary contribution up to $60' };
+      if (stage === 'primary') return { fee: PUBLIC_COST.primary, est: false, how: 'Voluntary contribution up to $60 a year' };
+      if (stage === 'mid') return { fee: PUBLIC_COST.mid, est: false, how: 'Voluntary contribution up to $235 a year' };
+      return { fee: PUBLIC_COST.mid + (fam.y1112 || 0), est: true, how: `$235 contribution plus your estimate of $${(fam.y1112 || 0).toLocaleString('en-AU')} for course charges` };
+    }
+    const med = feeMedians()[SECTOR_OF[sector]];
+    const y7 = s?.fee_y7, y12 = s?.fee_y12;
+    if (stage === 'mid') return y7 ? { fee: y7, est: false, how: '2026 Year 7 tuition' } : { fee: med.y7 || 0, est: true, how: `No published fee on file; typical Perth ${sector} Year 7 fee` };
+    if (stage === 'senior') return y12 ? { fee: y12, est: false, how: '2026 Year 12 tuition' } : { fee: med.y12 || 0, est: true, how: `No published fee on file; typical Perth ${sector} Year 12 fee` };
+    const isCombined = /combined/i.test(s?.type || '');
+    if (sector === 'catholic' && !(isCombined && y7)) {
+      return { fee: CATHOLIC_DEFAULT[stage], est: true, how: 'Typical Catholic primary fee (2026 CEWA school schedules)' };
+    }
+    const base = y7 || med.y7 || 0;
+    const f = stage === 'kindy' ? 0.5 : 0.65;
+    return { fee: Math.round(base * f / 100) * 100, est: true, how: `Estimated at ${Math.round(f * 100)}% of the Year 7 fee (junior years are usually 30–40% cheaper; kindy is part-time)` };
+  }
+  function childcareNear(lat, lon, km = 3) {
+    return (S.childcare || []).map((c) => ({ ...c, d: distM([lat, lon], [c.lat, c.lon]) })).filter((c) => c.d <= km * 1000).sort((a, b) => a.d - b.d);
+  }
+  const RATING_LBL = ['Significant improvement required', 'Working towards', 'Meeting', 'Exceeding'];
+  function ratingBadge(r) {
+    if (r == null) return '<span class="rt none">Not yet rated</span>';
+    return `<span class="rt r${r}">${RATING_LBL[r]}</span>`;
+  }
+  const money0 = (v) => `$${Math.round(v).toLocaleString('en-AU')}`;
+  const kfmt = (v) => v >= 1e6 ? `$${(v / 1e6).toFixed(2)}m` : v >= 1000 ? `$${Math.round(v / 1000)}k` : money0(v);
+
+  function pathwayPlan(lat, lon, fam, override) {
+    fam = { ...fam, ...(override || {}) };
+    const start = Math.max(0, Math.min(3, fam.startAge));
+    const pri = pickSchool(lat, lon, 'primary', fam.primary);
+    const sec = pickSchool(lat, lon, 'secondary', fam.secondary);
+    const kindyFee = schoolFee(pri.pick, fam.primary, 'kindy');
+    const stages = [];
+    for (const higher of [false, true]) {
+      const care = careCost(fam, fam.careDays, higher);
+      const kindyCare = careCost(fam, Math.max(0, fam.careDays - 2), higher);
+      const rows = [
+        { id: 'care', label: 'Daycare', ages: start < 4 ? `${start === 0 ? 'Under 1' : start}–3` : '', years: 4 - start, per: care.net, gross: care.gross, ccs: care.ccs, rate: care.rate },
+        { id: 'kindy', label: 'Kindy', ages: '4', years: 1, per: kindyFee.fee + kindyCare.net, est: kindyFee.est, school: pri.pick, extra: kindyCare.net, gross: kindyCare.gross, ccs: kindyCare.ccs },
+        { id: 'primary', label: 'Pre-primary to Year 6', ages: '5–11', years: 7, ...(() => { const f = schoolFee(pri.pick, fam.primary, 'primary'); return { per: f.fee, est: f.est, how: f.how }; })(), school: pri.pick },
+        { id: 'mid', label: 'Years 7–10', ages: '12–15', years: 4, ...(() => { const f = schoolFee(sec.pick, fam.secondary, 'mid'); return { per: f.fee, est: f.est, how: f.how }; })(), school: sec.pick },
+        { id: 'senior', label: 'Years 11–12', ages: '16–17', years: 2, ...(() => { const f = schoolFee(sec.pick, fam.secondary, 'senior'); return { per: f.fee, est: f.est, how: f.how }; })(), school: sec.pick },
+      ].filter((r) => r.years > 0);
+      rows.forEach((r) => { r.total = r.per * r.years; });
+      stages.push(rows);
+    }
+    const first = stages[0], second = stages[1];
+    const total1 = first.reduce((a, r) => a + r.total, 0);
+    const total2 = second.reduce((a, r) => a + r.total, 0);
+    const kids = Math.max(1, Math.min(4, fam.kids || 1));
+    return { fam, pri, sec, kindyFee, rows: first, total1, total2, family: total1 + (kids - 1) * total2, kids };
+  }
+
+  function pathwayHTML(lat, lon, where) {
+    const fam = S.profile.family;
+    const plan = pathwayPlan(lat, lon, fam);
+    const allPublic = pathwayPlan(lat, lon, fam, { primary: 'public', secondary: 'public' });
+    const cc = childcareNear(lat, lon, 3);
+    const ldc = cc.filter((c) => c.t.includes('L'));
+    const places2 = ldc.filter((c) => c.d <= 2000).reduce((a, c) => a + (c.pl || 0), 0);
+    const oshc = plan.pri.pick ? (S.childcare || []).filter((c) => c.t.includes('O') && distM([c.lat, c.lon], [plan.pri.pick.lat, plan.pri.pick.lon]) <= 400) : [];
+    const sbLink = (n) => `https://www.google.com/search?q=${encodeURIComponent(`site:startingblocks.gov.au "${n}"`)}`;
+    const schoolLine = (s, sector, level) => {
+      if (!s) return '<span class="na">No school found nearby</span>';
+      const p = pickSchool(lat, lon, level, sector);
+      const sel = sector !== 'public' && p.list.length > 1
+        ? `<select data-pick="${level}:${sector}" aria-label="Choose a ${sector} school">${p.list.map((x) => `<option value="${esc(x.id)}" ${x.id === s.id ? 'selected' : ''}>${esc(x.name)} · ${F.dist(x.d)}${x.fee_y12 ? ` · ${kfmt(x.fee_y12)}` : ''}</option>`).join('')}</select>`
+        : '';
+      return `<b>${esc(s.name)}</b> <span class="na">${F.dist(s.d)} · ICSEA ${s.icsea ?? 'n/a'}${s.top_courses ? ` · top results in ${s.top_courses} ATAR course${s.top_courses > 1 ? 's' : ''}` : ''}</span>
+        ${sel}<div class="na" style="font-size:12.5px">${schoolLinks(s)}</div>`;
+    };
+    const chips = (level) => `<div class="chips small" role="group" aria-label="${level} school sector">${['public', 'catholic', 'independent'].map((k) =>
+      `<button type="button" class="chip ${fam[level] === k ? 'on' : ''}" data-ksec="${level}:${k}" aria-pressed="${fam[level] === k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>`;
+    const r = Object.fromEntries(plan.rows.map((x) => [x.id, x]));
+    const ccsPct = r.care ? Math.round(r.care.rate * 100) : Math.round(careCost(fam, 1, false).rate * 100);
+    const stage = (n, title, ages, body) => `<div class="stage"><div class="stage-h"><span class="num">${n}</span><b>${title}</b><span class="na">${ages}</span></div>${body}</div>`;
+    const costRow = (x) => `<tr><td>${esc(x.label)}<br><span class="na">${x.ages ? `age ${x.ages} · ` : ''}${x.years} yr${x.years > 1 ? 's' : ''}</span></td>
+      <td class="num">${money0(x.per)}${x.est ? '<sup title="Estimate">e</sup>' : ''}</td><td class="num"><b>${kfmt(x.total)}</b></td></tr>`;
+    const diff = plan.total1 - allPublic.total1;
+    return `<section class="pathway" aria-label="Kids' pathway">
+      <h3>Kids' pathway from ${esc(where)}</h3>
+      <p class="hint">Where your children would go at each age, and roughly what it costs per child in today's dollars. Change your income, care days and school choices under Priorities → Kids and costs.</p>
+      ${stage(1, 'Daycare', `from age ${fam.startAge} · ${fam.careDays} days a week`, `
+        <p class="na" style="margin:2px 0 6px;font-size:13.5px">${ldc.filter((c) => c.d <= 2000).length} long day care centres within 2 km, ${places2.toLocaleString('en-AU')} places in total.</p>
+        ${ldc.length ? `<ul class="cc">${ldc.slice(0, 4).map((c) => `<li><div><b>${esc(c.n)}</b> ${ratingBadge(c.r)}<br><span class="na">${F.dist(c.d)}${c.ax ? ' (approx.)' : ''} · ${c.pl} places${c.h ? ` · ${esc(c.h)}` : ''}</span></div>
+          <a href="${sbLink(c.n)}" target="_blank" rel="noopener">Fees and vacancies</a></li>`).join('')}</ul>` : `<p class="na">${S.childcare ? 'No long day care within 3 km.' : 'Childcare data is still loading into the site.'}</p>`}`)}
+      ${stage(2, 'Kindy', 'age 4 · 15 hours a week', fam.primary === 'public'
+        ? `<p style="margin:2px 0">Free kindy at your local public primary school:</p>${schoolLine(plan.pri.pick, 'public', 'primary')}${fam.careDays > 2 ? `<p class="na" style="font-size:12.5px">Costs include ${fam.careDays - 2} day${fam.careDays - 2 > 1 ? 's' : ''} a week of daycare on non-kindy days.</p>` : ''}`
+        : `<p style="margin:2px 0">Kindy at the ${fam.primary} school you pick for primary (below).</p>`)}
+      ${stage(3, 'Primary school', 'Pre-primary to Year 6 · ages 5–11', `${chips('primary')}${schoolLine(plan.pri.pick, fam.primary, 'primary')}
+        ${fam.primary === 'public' && plan.pri.list[1] ? `<p class="na" style="font-size:12.5px">Next nearest: ${esc(plan.pri.list[1].name)} (${F.dist(plan.pri.list[1].d)}). The nearest school isn't always your intake school — check with <a href="https://www.det.wa.edu.au/schoolsonline/home.do" target="_blank" rel="noopener">Schools Online</a> before you buy.</p>` : ''}
+        ${plan.pri.pick ? `<p class="na" style="font-size:12.5px">Before and after school care at or next to this school: ${oshc.length ? esc(oshc.map((o) => o.n).join(', ')) : S.childcare ? 'none listed' : 'loading'}.</p>` : ''}`)}
+      ${stage(4, 'High school', 'Years 7–12 · ages 12–17', `${chips('secondary')}${schoolLine(plan.sec.pick, fam.secondary, 'secondary')}
+        ${fam.secondary === 'public' ? `<p class="na" style="font-size:12.5px">Check the intake area on <a href="https://www.det.wa.edu.au/schoolsonline/home.do" target="_blank" rel="noopener">Schools Online</a>. Perth Modern is entry by exam from anywhere in WA.</p>` : ''}`)}
+      <h3 style="margin-top:14px">Cost per child</h3>
+      <table class="tbl costs"><thead><tr><th>Stage</th><th class="num">Per year</th><th class="num">Total</th></tr></thead><tbody>
+        ${plan.rows.map(costRow).join('')}
+        <tr class="sum"><td><b>Birth to Year 12</b></td><td></td><td class="num"><b>${kfmt(plan.total1)}</b></td></tr>
+      </tbody></table>
+      ${plan.kids > 1 ? `<p><b>${plan.kids} children: about ${kfmt(plan.family)}</b> <span class="na">(younger children get the higher Child Care Subsidy; school sibling discounts not included)</span></p>` : ''}
+      ${diff > 1000 ? `<p class="na">All-public pathway from here: ${kfmt(allPublic.total1)} per child, so your school choices add about <b>${kfmt(diff)}</b> per child.</p>` : ''}
+      <details class="howcalc"><summary>How this is worked out</summary>
+        <ul>
+          ${r.care ? `<li>Daycare: ${fam.careDays} days × $${fam.dailyFee} a day × ${CCS.weeks} weeks = ${money0(r.care.gross)} a year, less Child Care Subsidy of ${money0(r.care.ccs)} (${ccsPct}% at a $${fam.income.toLocaleString('en-AU')} family income, on up to $${CCS.cap.toFixed(2)} an hour for ${fam.bothWork ? 100 : 72} hours a fortnight, ${CCS.year} rates).</li>` : ''}
+          <li>The default $${FAMILY_DEFAULT.dailyFee} a day is WA's average childcare fee (about $14.90 an hour, June quarter 2026) for a 10-hour day. Inner-west centres often charge more, so check each centre's fees on StartingBlocks and set your own.</li>
+          ${plan.rows.filter((x) => x.how).map((x) => `<li>${esc(x.label)}: ${esc(x.how)}${x.school ? ` at ${esc(x.school.name)}` : ''}.</li>`).join('')}
+          <li>Private fees are 2026 tuition only (uniforms, levies, camps, devices and music not included), from schools' published schedules via Compare Private Schools. <sup>e</sup> = estimate.</li>
+        </ul></details>
+    </section>`;
   }
 
   // ---- share setup with a partner (link carries settings, shortlist, saved addresses and notes)
@@ -986,6 +1208,7 @@
         ? `<a class="fact" href="https://reiwa.com.au/suburb/${p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}/" target="_blank" rel="noopener"><b>Check price ↗</b><span>${esc(l)}</span></a>`
         : `<div class="fact"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('')}</div>
       ${noteHTML(noteKey.suburb(code), 'Your notes on this suburb')}
+      ${p.rep_lat != null && S.schools.length ? pathwayHTML(p.rep_lat, p.rep_lon, `the centre of ${p.name}`) : ''}
       <h3>Score by factor</h3>
       ${CATS.map((cat) => {
         const v = r.cats[cat.id], w = prof.weights[cat.id] || 0;
@@ -1316,6 +1539,12 @@ out geom tags;`;
     p.best_catholic_icsea_5km = s.catholic[0]?.icsea ?? null; p.best_independent_icsea_5km = s.independent[0]?.icsea ?? null;
     if (s.pubSecondary[0]) p.top_courses_public_secondary = s.pubSecondary[0].top_courses || 0;
     p.best_top_courses_10km = s.topAtar.length ? s.topAtar[0].top_courses : 0;
+    if (S.childcare) {
+      const cc = childcareNear(a.pt[0], a.pt[1], 6).filter((c) => c.t.includes('L') && !c.ax);
+      p.ldc_places_2km = cc.filter((c) => c.d <= 2000).reduce((t, c) => t + (c.pl || 0), 0);
+      const good = cc.find((c) => c.r != null && c.r >= 2);
+      if (good) p.dist_good_ldc_m = good.d;
+    }
     const times = a.routes.map((t) => (t == null ? null : t * (S.meta.peak_ratio || S.profile.peakFactor)));
     if (times.some((t) => t != null)) p.commute_worst = Math.max(...times.filter((t) => t != null));
     const r = scoreProps(p);
@@ -1411,7 +1640,8 @@ out geom tags;`;
       <h3>Noise and traffic sources</h3>
       <table class="tbl"><tbody>${noiseRows}</tbody></table>
       <p class="hint">Distances are to the nearest edge of each road, rail line or area. Coloured lines on the map show the closest ones.</p>
-      <h3 style="margin-top:14px">Schools</h3>
+      ${S.profile.family ? pathwayHTML(A.lat, A.lon, 'this address') : ''}
+      <h3 style="margin-top:14px">All schools nearby</h3>
       ${schoolsTableHTML(s)}
       <h3 style="margin-top:14px">Daily needs</h3>
       <table class="tbl"><tbody>${needs}</tbody></table>
@@ -1442,7 +1672,8 @@ out geom tags;`;
         pri: a.schools.pubPrimary[0]?.name || '', priIcsea: a.schools.pubPrimary[0]?.icsea ?? null,
         sec: a.schools.pubSecondary[0]?.name || '', secIcsea: a.schools.pubSecondary[0]?.icsea ?? null,
         station: a.near.station?.d ?? null, supermarket: a.near.supermarket?.d ?? null,
-        hazards: Object.entries(a.hazards).filter(([, v]) => v).map(([k]) => k).join(', '), saved: new Date().toISOString().slice(0, 10) });
+        hazards: Object.entries(a.hazards).filter(([, v]) => v).map(([k]) => k).join(', '), saved: new Date().toISOString().slice(0, 10),
+        kids: (() => { try { return Math.round(pathwayPlan(A.lat, A.lon, S.profile.family).total1); } catch (e) { return null; } })() });
       if (list.length > 8) list.shift();
     }
     saveProfile(); renderResults();
@@ -1463,6 +1694,7 @@ out geom tags;`;
         ${S.profile.workplaces.map((w, i) => row(`Peak drive W${i + 1}`, (x) => (x.times?.[i] == null ? '—' : F.min(x.times[i])))).join('')}
         ${row('Public primary', (x) => `${esc(x.pri)}${x.priIcsea ? ` (${x.priIcsea})` : ''}`)}
         ${row('Public high', (x) => `${esc(x.sec)}${x.secIcsea ? ` (${x.secIcsea})` : ''}`)}
+        ${row('Kids, birth to Year 12', (x) => { try { return kfmt(pathwayPlan(x.lat, x.lon, S.profile.family).total1) + ' per child'; } catch (e) { return '—'; } })}
         ${row('Train station', (x) => F.dist(x.station))}
         ${row('Supermarket', (x) => F.dist(x.supermarket))}
         ${row('Hazards', (x) => esc(x.hazards || 'None found'))}
@@ -1553,6 +1785,10 @@ out geom tags;`;
       if (b.id === 'in-replace') { takeIncoming('replace'); return; }
       if (b.id === 'in-ignore') { takeIncoming('ignore'); return; }
       if (b.dataset.star) { toggleStar(b.dataset.star); return; }
+      if (b.dataset.ksec) {
+        const [level, sector] = b.dataset.ksec.split(':');
+        S.profile.family[level] = sector; saveProfile(); keepScroll(renderResults); renderSettings(); return;
+      }
       if (b.id === 'addr-close') { S.selected = S.addr.prev || null; S.addr = null; if (addrLayer) map.removeLayer(addrLayer); renderResults(); restyle(); return; }
       if (b.id === 'addr-save') { saveAddress(); return; }
       if (b.id === 'addr-print') { setSheet('full'); setTimeout(() => window.print(), 300); return; }
@@ -1583,6 +1819,10 @@ out geom tags;`;
         renderResults(); const fi = $('#filter'); fi.focus(); fi.setSelectionRange(pos, pos);
       }
     });
+    rb.addEventListener('change', (e) => {
+      const t = e.target;
+      if (t.dataset && t.dataset.pick) { S.profile.family.pick[t.dataset.pick] = t.value; saveProfile(); keepScroll(renderResults); }
+    });
     rb.addEventListener('focusin', (e) => { if (e.target.id === 'filter') setSheet('full'); });
     $('#search-input').addEventListener('input', onSearchInput);
     $('#search').addEventListener('submit', (e) => { e.preventDefault(); const q = $('#search-input').value.trim(); if (q.length > 2) geocode(q); });
@@ -1608,12 +1848,13 @@ out geom tags;`;
       S.feats = geo.features.filter((f) => f.properties && f.properties.name);
       S.feats.forEach((f) => S.byCode.set(f.properties.sal_code, f));
       S.profile = loadProfile(meta);
-      const [sch, st, li] = await Promise.all([
+      const [sch, st, li, cc] = await Promise.all([
         fetch('data/schools.json').then((r) => r.ok ? r.json() : null).catch(() => null),
         fetch('data/stations.json').then((r) => r.ok ? r.json() : null).catch(() => null),
         fetch('data/listings.json', { cache: 'no-cache' }).then((r) => r.ok ? r.json() : null).catch(() => null),
+        fetch('data/childcare.json').then((r) => r.ok ? r.json() : null).catch(() => null),
       ]);
-      S.schools = sch?.schools || []; S.stations = st;
+      S.schools = sch?.schools || []; S.stations = st; S.childcare = cc?.services || null;
       if (li && Array.isArray(li.listings)) { S.listings = li; prepListings(); }
       computeAll();
       initMap();

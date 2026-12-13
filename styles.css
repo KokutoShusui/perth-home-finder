@@ -309,3 +309,35 @@ details.group > summary small { color: var(--muted); font-size: 12.5px; }
 .notecell { white-space: normal !important; font-size: 12.5px; color: var(--muted); max-width: 220px; display: inline-block; }
 .incoming { background: var(--accent-2); border: 1px solid var(--accent); border-radius: 10px; padding: 12px; margin: 6px 0; }
 .incoming p { margin: 6px 0; font-size: 13.5px; }
+
+/* ---- kids' pathway */
+.pathway { margin: 16px 0 6px; padding: 12px 12px 6px; border: 1px solid var(--line, #e3e3dc); border-radius: 12px; background: var(--surface-2, #f6f6f1); }
+.pathway h3 { margin: 0 0 4px; }
+.pathway .stage { position: relative; padding: 8px 0 10px 34px; border-left: 2px solid #cfe0c9; margin-left: 11px; }
+.pathway .stage:last-of-type { border-left-color: transparent; }
+.pathway .stage-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin-bottom: 4px; }
+.pathway .stage-h .num { position: absolute; left: -12px; top: 6px; width: 22px; height: 22px; border-radius: 50%; background: #2f6b3a; color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+.pathway .stage-h .na { font-size: 12.5px; }
+.pathway select { width: 100%; margin: 6px 0 2px; padding: 8px; border-radius: 8px; border: 1px solid var(--line, #d8d8d0); background: #fff; font: inherit; font-size: 14px; }
+.pathway .chips.small { display: flex; gap: 6px; margin: 2px 0 6px; flex-wrap: wrap; }
+.pathway .chips.small .chip { padding: 5px 11px; font-size: 13px; min-height: 32px; }
+.pathway ul.cc { list-style: none; margin: 0; padding: 0; }
+.pathway ul.cc li { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line, #e6e6df); font-size: 13.5px; }
+.pathway ul.cc li:first-child { border-top: 0; }
+.pathway ul.cc a { white-space: nowrap; font-size: 12.5px; }
+.rt { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 10px; vertical-align: 1px; background: #eee; color: #555; }
+.rt.r3 { background: #dcefd6; color: #22562c; }
+.rt.r2 { background: #e8f0e4; color: #3d6a45; }
+.rt.r1 { background: #fbecd3; color: #8a5a12; }
+.rt.r0 { background: #f8d9d6; color: #8a1f15; }
+.tbl.costs td.num, .tbl.costs th.num { text-align: right; white-space: nowrap; }
+.tbl.costs tr.sum td { border-top: 2px solid #2f6b3a; }
+.tbl.costs sup { color: #8a5a12; font-weight: 600; }
+.pathway .howcalc { margin: 8px 0 6px; font-size: 13px; }
+.pathway .howcalc summary { cursor: pointer; color: #2f6b3a; font-weight: 600; }
+.pathway .howcalc ul { padding-left: 18px; margin: 6px 0; }
+.pathway .howcalc li { margin: 3px 0; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; margin: 6px 0 8px; }
+.grid2 label { display: block; font-size: 12.5px; margin-bottom: 3px; }
+.grid2 input, .grid2 select { width: 100%; box-sizing: border-box; }
+@media print { .pathway select, .pathway .chips { display: none; } .pathway .howcalc ul { display: block; } }
