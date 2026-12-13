@@ -307,6 +307,20 @@ def main():
             traceback.print_exc()
             META["sources"]["childcare"].update(ok=False, error=str(e)[:300])
 
+    # --- main road network for the map (Main Roads WA hierarchy, OSM fallback)
+    try:
+        from . import roads as RD
+    except ImportError:
+        import roads as RD
+    rd = step("roads", RD.load, label="Main road hierarchy")
+    if rd is not None:
+        try:
+            src, n = RD.write(rd, os.path.join(args.out, "roads.geojson"))
+            META["sources"]["roads"].update(label=src, count=n)
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            META["sources"]["roads"].update(ok=False, error=str(e)[:300])
+
     # --- hazards
     for name, fn, label, key, out in [
         ("airport_noise", SRC.airport_noise, "Perth Airport noise contours, ANEF 20+ (SPP 5.1)",
