@@ -57,9 +57,9 @@
   },
   "childcare": {
    "label": "ACECQA register of approved childcare services (ratings, places)",
-   "ok": false,
+   "ok": true,
    "as_of": "2026-12-13",
-   "error": "'float' object has no attribute 'lower'"
+   "count": 1181
   },
   "airport_noise": {
    "label": "Perth Airport noise contours, ANEF 20+ (SPP 5.1)",
