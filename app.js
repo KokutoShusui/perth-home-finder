@@ -829,7 +829,7 @@
       pubPrimary: sch.filter((x) => pub(x) && lvl(x, /primary|combined/)).sort((a, b) => a.d - b.d).slice(0, 2),
       pubSecondary: sch.filter((x) => pub(x) && lvl(x, /secondary|combined/)).sort((a, b) => a.d - b.d).slice(0, 2),
       selective: sch.filter((x) => SELECTIVE.has(x.name) && x.d <= 10000),
-      topAtar: sch.filter((x) => x.top_courses && x.d <= 10000).sort((a, b) => b.top_courses - a.top_courses || a.d - b.d),
+      topAtar: sch.filter((x) => x.top_courses && x.d <= 10000 && !SELECTIVE.has(x.name)).sort((a, b) => b.top_courses - a.top_courses || a.d - b.d),
       catholic: sch.filter((x) => x.sector === 'Catholic' && x.d <= 5000).sort((a, b) => (b.icsea || 0) - (a.icsea || 0)),
       independent: sch.filter((x) => x.sector === 'Independent' && x.d <= 5000).sort((a, b) => (b.icsea || 0) - (a.icsea || 0)),
     };

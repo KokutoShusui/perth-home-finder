@@ -241,10 +241,11 @@ def main():
             for i, c in hits.items():
                 recs[i]["top_courses"] = c
             tc = np.array([hits.get(i, 0) for i in range(len(recs))], float)
+            tc_open = np.where(selective, 0, tc)  # exam-entry schools are open to all, so don't favour nearby suburbs
             # best within 10 km of each home, and the nearest public high school's count
             tree = cKDTree(xy)
             near = tree.query_ball_point(homes.xy, 10000)
-            homes.metrics["top_courses_10km"] = np.array([tc[n].max() if len(n) else 0 for n in near])
+            homes.metrics["top_courses_10km"] = np.array([tc_open[n].max() if len(n) else 0 for n in near])
             specs["best_top_courses_10km"] = ("top_courses_10km", "mean")
             m = (sector == "Public") & sec & ~selective
             if m.any():
