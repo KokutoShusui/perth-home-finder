@@ -28,8 +28,8 @@
   },
   "osm_places": {
    "label": "OpenStreetMap shops, services, parks and stations",
-   "ok": false,
-   "error": "504 Server Error: Gateway Time-out for url: https://maps.mail.ru/osm/tools/overpass/api/interpreter"
+   "ok": true,
+   "as_of": "2026-12-13"
   },
   "osm_roads_rail": {
    "label": "OpenStreetMap main roads, rail, coast and river",
@@ -115,5 +115,8 @@
    "lat": -31.948,
    "lon": 115.83
   }
- }
+ },
+ "carried_over": [
+  "area_km2"
+ ]
 }
