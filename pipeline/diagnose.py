@@ -1,29 +1,20 @@
-"""One-off probes run in GitHub Actions."""
+"""Probe address geocoders for the browser search (checks results and CORS for the site's origin)."""
 import json, requests
-H = {"User-Agent": "perth-home-finder data pipeline (github.com/KokutoShusui/perth-home-finder)"}
-r = requests.get("https://portal-mainroads.opendata.arcgis.com/data.json", headers=H, timeout=120)
-print("data.json", r.status_code, len(r.content))
-ds = r.json().get("dataset", [])
-for d in ds:
-    t = d.get("title", "")
-    if "hierarch" in t.lower() or "road network" in t.lower():
-        print("\n##", t, d.get("identifier"))
-        for x in d.get("distribution", []):
-            print("  ", x.get("format") or x.get("mediaType"), x.get("accessURL") or x.get("downloadURL"))
-        for x in d.get("distribution", []):
-            u = x.get("accessURL") or ""
-            if "FeatureServer" in u or "MapServer" in u:
-                base = u.split("?")[0].rstrip("/")
-                try:
-                    info = requests.get(base, params={"f": "json"}, headers=H, timeout=60).json()
-                    print("   layer:", info.get("name"), "geom", info.get("geometryType"), "maxRec", info.get("maxRecordCount"))
-                    print("   fields:", [f["name"] for f in info.get("fields", [])])
-                    q = requests.get(base + "/query", params={"where": "1=1", "returnDistinctValues": "true", "outFields": "*", "returnGeometry": "false", "f": "json", "resultRecordCount": 2}, headers=H, timeout=60).json()
-                    print("   sample:", json.dumps(q.get("features", [])[:2])[:800])
-                    for fld in [f["name"] for f in info.get("fields", []) if "HIER" in f["name"].upper()]:
-                        q = requests.get(base + "/query", params={"where": "1=1", "returnDistinctValues": "true", "outFields": fld, "returnGeometry": "false", "f": "json"}, headers=H, timeout=60).json()
-                        print("   distinct", fld, [f["attributes"][fld] for f in q.get("features", [])])
-                    q = requests.get(base + "/query", params={"where": "1=1", "geometry": "115.55,-32.60,116.45,-31.40", "geometryType": "esriGeometryEnvelope", "inSR": 4326, "spatialRel": "esriSpatialRelIntersects", "returnCountOnly": "true", "f": "json"}, headers=H, timeout=60).json()
-                    print("   count in Perth bbox:", q)
-                except Exception as e:
-                    print("   ERR", e)
+O = {"Origin": "https://kokutoshusui.github.io", "User-Agent": "Mozilla/5.0"}
+def show(name, url, params):
+    try:
+        r = requests.get(url, params=params, headers=O, timeout=40)
+        print(f"\n== {name}: {r.status_code} ACAO={r.headers.get('Access-Control-Allow-Origin')}")
+        print(r.text[:900])
+        return r.json()
+    except Exception as e:
+        print(f"\n== {name}: ERR {e}")
+E = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer"
+ext = json.dumps({"xmin": 115.55, "ymin": -32.6, "xmax": 116.45, "ymax": -31.4, "spatialReference": {"wkid": 4326}})
+for q in ["12 Alexander Rd Dalkeith", "45 Kalinda Dr City Beach", "3/18 Thomas St Nedlands", "18 thom"]:
+    j = show(f"esri suggest '{q}'", f"{E}/suggest", {"text": q, "f": "json", "countryCode": "AUS", "searchExtent": ext, "maxSuggestions": 5, "category": "Address,Postal,Populated Place"})
+    if j and j.get("suggestions"):
+        s = j["suggestions"][0]
+        show("esri find magicKey", f"{E}/findAddressCandidates", {"singleLine": s["text"], "magicKey": s["magicKey"], "f": "json", "outFields": "Addr_type,Score", "maxLocations": 1, "outSR": 4326})
+show("photon", "https://photon.komoot.io/api/", {"q": "12 Alexander Road Dalkeith", "limit": 3, "bbox": "115.55,-32.6,116.45,-31.4"})
+show("nominatim", "https://nominatim.openstreetmap.org/search", {"q": "12 Alexander Road, Dalkeith WA", "format": "jsonv2", "limit": 2})
