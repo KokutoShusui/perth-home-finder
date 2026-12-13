@@ -38,6 +38,8 @@
     ['dist_public_primary_m', 'schools', 'Nearest public primary', -1, 'dist', 1, 'schools', 'public'],
     ['icsea_public_secondary', 'schools', 'Nearest public high school: ICSEA', 1, 'num', 1.5, 'schools', 'public'],
     ['dist_public_secondary_m', 'schools', 'Nearest public high school', -1, 'dist', 1, 'schools', 'public'],
+    ['top_courses_public_secondary', 'schools', 'Nearest public high school: ATAR courses with top results', 1, 'dec', 1.5, 'scsa', 'public'],
+    ['best_top_courses_10km', 'schools', 'Strongest ATAR school within 10 km (any sector)', 1, 'dec', 1, 'scsa'],
     ['best_catholic_icsea_5km', 'schools', 'Best Catholic school within 5 km: ICSEA', 1, 'num', 1, 'schools', 'catholic'],
     ['catholic_schools_5km', 'schools', 'Catholic schools within 5 km', 1, 'dec', 0.5, 'schools', 'catholic'],
     ['dist_catholic_m', 'schools', 'Nearest Catholic school', -1, 'dist', 0.5, 'schools', 'catholic'],
@@ -93,6 +95,9 @@
     ['est_block_m2', 'block', 'Estimated typical block (land per home), scored against your minimum', 1, 'm2', 2, 'mb_counts'],
     ['house_share', 'block', 'Separate houses (share of homes)', 1, 'pct', 1, 'census'],
   ].map(([id, cat, label, dir, fmt, w, src, sector, supersededBy]) => ({ id, cat, label, dir, fmt, w, src, sector, supersededBy }));
+
+  // public schools entered only by academic selection (no local intake area)
+  const SELECTIVE = new Set(['Perth Modern School']);
 
   const PRESETS = {
     young_family: { label: 'Young family', w: { schools: 18, future: 12, commute: 13, family: 10, lifestyle: 10, quiet: 9, community: 4, climate: 4, block: 20 } },
@@ -499,7 +504,7 @@
         if (!S.profile.sectors[sec]) continue;
         L.circleMarker([s.lat, s.lon], { radius: 5, color: '#fff', weight: 1.2, fillColor: col[s.sector] || '#555', fillOpacity: 0.95 })
           .bindTooltip(`<b>${esc(s.name)}</b><br>${esc(s.sector)} ${esc((s.type || '').toLowerCase())} · ICSEA ${s.icsea ?? 'n/a'}`)
-          .bindPopup(() => `<b>${esc(s.name)}</b><br>${esc(s.sector)} ${esc((s.type || '').toLowerCase())}${s.years ? ` · ${esc(s.years)}` : ''}<br>ICSEA ${s.icsea ?? 'n/a'}${s.enrolments ? ` · ${s.enrolments} students` : ''}<br><span style="font-size:12.5px">${schoolLinks(s)}</span>`).addTo(g);
+          .bindPopup(() => `<b>${esc(s.name)}</b><br>${esc(s.sector)} ${esc((s.type || '').toLowerCase())}${s.years ? ` · ${esc(s.years)}` : ''}<br>ICSEA ${s.icsea ?? 'n/a'}${s.enrolments ? ` · ${s.enrolments} students` : ''}${s.top_courses ? `<br>Top results in ${s.top_courses} ATAR course${s.top_courses > 1 ? 's' : ''} (SCSA 2025)` : ''}${SELECTIVE.has(s.name) ? '<br>Selective: entry by exam only' : ''}<br><span style="font-size:12.5px">${schoolLinks(s)}</span>`).addTo(g);
       }
       overlayLayers.schools = g.addTo(map);
     }
@@ -812,28 +817,37 @@
     const site = sc.url ? (String(sc.url).startsWith('http') ? sc.url : `https://${sc.url}`) : null;
     const links = [[`https://www.myschool.edu.au/school/${encodeURIComponent(sc.id)}`, 'NAPLAN and finances (My School)']];
     if (site) links.push([site, 'School website (fees, results)']);
-    if (sc.sector === 'Public') links.push([`https://www.google.com/search?q=${encodeURIComponent(`${sc.name} local intake area`)}`, 'Find its intake area']);
+    if (sc.sector === 'Public' && !SELECTIVE.has(sc.name)) links.push([`https://www.google.com/search?q=${encodeURIComponent(`${sc.name} local intake area`)}`, 'Find its intake area']);
     return links.map(([u, l]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(l)}</a>`).join(' · ');
   }
   function schoolsNear(lat, lon) {
     const sch = S.schools.map((x) => ({ ...x, d: distM([lat, lon], [x.lat, x.lon]) }));
     const lvl = (x, re) => re.test((x.type || '').toLowerCase());
+    const pub = (x) => x.sector === 'Public' && !SELECTIVE.has(x.name);
     return {
-      pubPrimary: sch.filter((x) => x.sector === 'Public' && lvl(x, /primary|combined/)).sort((a, b) => a.d - b.d).slice(0, 2),
-      pubSecondary: sch.filter((x) => x.sector === 'Public' && lvl(x, /secondary|combined/)).sort((a, b) => a.d - b.d).slice(0, 2),
+      pubPrimary: sch.filter((x) => pub(x) && lvl(x, /primary|combined/)).sort((a, b) => a.d - b.d).slice(0, 2),
+      pubSecondary: sch.filter((x) => pub(x) && lvl(x, /secondary|combined/)).sort((a, b) => a.d - b.d).slice(0, 2),
+      selective: sch.filter((x) => SELECTIVE.has(x.name) && x.d <= 10000),
+      topAtar: sch.filter((x) => x.top_courses && x.d <= 10000).sort((a, b) => b.top_courses - a.top_courses || a.d - b.d),
       catholic: sch.filter((x) => x.sector === 'Catholic' && x.d <= 5000).sort((a, b) => (b.icsea || 0) - (a.icsea || 0)),
       independent: sch.filter((x) => x.sector === 'Independent' && x.d <= 5000).sort((a, b) => (b.icsea || 0) - (a.icsea || 0)),
     };
   }
   function schoolsTableHTML(s, showAll) {
-    const row = (lbl, x) => x ? `<tr><td>${lbl}</td><td><b>${esc(x.name)}</b><br><span class="na">${schoolLinks(x)}</span></td><td>${F.dist(x.d)}</td><td>${x.icsea ?? '—'}</td></tr>` : '';
+    const isPri = (x) => /primary/i.test(x.type || '') && !/combined/i.test(x.type || '');
+    const row = (lbl, x) => x ? `<tr><td>${lbl}</td><td><b>${esc(x.name)}</b><br><span class="na">${schoolLinks(x)}</span></td><td>${F.dist(x.d)}</td><td>${x.icsea ?? '—'}</td><td>${isPri(x) ? '' : (x.top_courses || 0)}</td></tr>` : '';
     const pr = S.profile.sectors;
-    return `<table class="tbl schools"><thead><tr><th></th><th>School</th><th>Distance</th><th>ICSEA</th></tr></thead><tbody>
-      ${pr.public || showAll ? row('Nearest public primary', s.pubPrimary[0]) + row('Next public primary', s.pubPrimary[1]) + row('Nearest public high', s.pubSecondary[0]) + row('Next public high', s.pubSecondary[1]) : ''}
-      ${pr.catholic || showAll ? s.catholic.slice(0, 2).map((x, i) => row(i ? 'Catholic within 5 km' : 'Top Catholic within 5 km', x)).join('') : ''}
-      ${pr.independent || showAll ? s.independent.slice(0, 3).map((x, i) => row(i ? 'Independent within 5 km' : 'Top independent within 5 km', x)).join('') : ''}
+    const shown = new Set();
+    const mark = (x) => { if (x) shown.add(x.id); return x; };
+    const body = `${pr.public || showAll ? row('Nearest public primary', mark(s.pubPrimary[0])) + row('Next public primary', mark(s.pubPrimary[1])) + row('Nearest public high', mark(s.pubSecondary[0])) + row('Next public high', mark(s.pubSecondary[1])) : ''}
+      ${pr.public || showAll ? (s.selective || []).map((x) => row('Selective entry (exam only)', mark(x))).join('') : ''}`;
+    return `<table class="tbl schools"><thead><tr><th></th><th>School</th><th>Distance</th><th>ICSEA</th><th title="Year 12 ATAR courses where the school was listed for the highest share of students in the top 15% statewide (SCSA 2025)">Top ATAR courses</th></tr></thead><tbody>
+      ${body}
+      ${pr.catholic || showAll ? s.catholic.slice(0, 2).map((x, i) => row(i ? 'Catholic within 5 km' : 'Top Catholic within 5 km', mark(x))).join('') : ''}
+      ${pr.independent || showAll ? s.independent.slice(0, 3).map((x, i) => row(i ? 'Independent within 5 km' : 'Top independent within 5 km', mark(x))).join('') : ''}
+      ${(s.topAtar || []).filter((x) => !shown.has(x.id) && (showAll || (x.sector === 'Public' ? pr.public : x.sector === 'Catholic' ? pr.catholic : pr.independent))).slice(0, 2).map((x) => row('Strong ATAR results within 10 km', x)).join('')}
     </tbody></table>
-    <p class="hint">ICSEA measures students' socio-educational advantage (average 1,000). NAPLAN results and finances are on each school's My School page. WA doesn't publish public school intake zones as open data, and the nearest school isn't always the intake school, so check each school's intake area before you buy.</p>`;
+    <p class="hint"><b>Top ATAR courses</b>: in how many Year 12 ATAR courses the school was listed by SCSA (2025) for having the highest share of students in the top 15% statewide. Perth Modern leads with 22; 10 or more is exceptional. WA stopped publishing school median ATARs in 2022, so this is the most recent official measure across all sectors. ICSEA measures students' socio-educational advantage (average 1,000). NAPLAN results and finances are on each school's My School page. WA doesn't publish public school intake zones as open data, and the nearest school isn't always the intake school, so check each school's intake area before you buy.</p>`;
   }
 
   // ---- share setup with a partner (link carries settings, shortlist, saved addresses and notes)
@@ -1299,6 +1313,8 @@ out geom tags;`;
     if (s.pubSecondary[0]) { p.dist_public_secondary_m = s.pubSecondary[0].d; p.icsea_public_secondary = s.pubSecondary[0].icsea ?? p.icsea_public_secondary; }
     p.catholic_schools_5km = s.catholic.length; p.independent_schools_5km = s.independent.length;
     p.best_catholic_icsea_5km = s.catholic[0]?.icsea ?? null; p.best_independent_icsea_5km = s.independent[0]?.icsea ?? null;
+    if (s.pubSecondary[0]) p.top_courses_public_secondary = s.pubSecondary[0].top_courses || 0;
+    p.best_top_courses_10km = s.topAtar.length ? s.topAtar[0].top_courses : 0;
     const times = a.routes.map((t) => (t == null ? null : t * S.profile.peakFactor));
     if (times.some((t) => t != null)) p.commute_worst = Math.max(...times.filter((t) => t != null));
     const r = scoreProps(p);

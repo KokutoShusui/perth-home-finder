@@ -201,8 +201,10 @@ def main():
         sec = t.str.contains("secondary|combined").to_numpy()
         sector = sm["sector"].to_numpy()
         icsea = sm["icsea"].to_numpy(float)
+        # fully academically selective public schools have no local intake area
+        selective = sm["name"].isin(C.SELECTIVE_SCHOOLS).to_numpy()
         for lvl, mask in [("primary", prim), ("secondary", sec)]:
-            m = (sector == "Public") & mask
+            m = (sector == "Public") & mask & ~selective
             if m.any():
                 d, i = homes.nearest_idx(xy[m])
                 homes.metrics[f"d_pub_{lvl}"] = d
@@ -229,6 +231,30 @@ def main():
         del tree_all
         cols = ["id", "name", "suburb", "sector", "type", "icsea", "enrolments", "years", "url", "lat", "lon"]
         recs = sch[cols].replace({np.nan: None}).to_dict("records")
+        # Official SCSA top-15% course listings (latest year), all sectors
+        try:
+            from . import scsa
+        except ImportError:
+            import scsa
+        try:
+            hits, top = scsa.match(recs)
+            for i, c in hits.items():
+                recs[i]["top_courses"] = c
+            tc = np.array([hits.get(i, 0) for i in range(len(recs))], float)
+            # best within 10 km of each home, and the nearest public high school's count
+            tree = cKDTree(xy)
+            near = tree.query_ball_point(homes.xy, 10000)
+            homes.metrics["top_courses_10km"] = np.array([tc[n].max() if len(n) else 0 for n in near])
+            specs["best_top_courses_10km"] = ("top_courses_10km", "mean")
+            m = (sector == "Public") & sec & ~selective
+            if m.any():
+                _, i = homes.nearest_idx(xy[m])
+                homes.metrics["top_courses_pub_sec"] = tc[m][i]
+                specs["top_courses_public_secondary"] = ("top_courses_pub_sec", "mean")
+            META["sources"]["scsa"] = {"ok": True, "as_of": str(top["year"]), "label": top["source"],
+                                       "url": top["url"], "matched": len(hits)}
+        except Exception as e:  # never break the build for this
+            print("SCSA match failed:", e)
         json.dump({"as_of": sch.attrs.get("year", ""), "schools": recs},
                   open(os.path.join(args.out, "schools.json"), "w"), separators=(",", ":"))
 

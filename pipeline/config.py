@@ -43,3 +43,6 @@ SEIFA_SAL_URL = ("https://www.abs.gov.au/statistics/people/people-and-communitie
 ACARA_PAGE = "https://acara.edu.au/contact-us/acara-data-access"
 
 USER_AGENT = "PerthHomeFinder/1.0 (open-data suburb comparison; GitHub Actions)"
+
+# Public schools entered only by academic selection (no local intake area)
+SELECTIVE_SCHOOLS = ["Perth Modern School"]
