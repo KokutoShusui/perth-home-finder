@@ -129,6 +129,7 @@
     workplaces: null, // filled from meta
     customTimes: {},
     basemap: 'map',
+    fillMode: 'fill', // 'fill' = coloured suburbs, 'outline' = coloured outlines only (streets and roofs stay visible)
     layers: { stations: true, schools: false, forsale: true },
     homes: { minLand: 600, minBeds: 3, onlyPassing: true, needLand: false },
   };
@@ -319,7 +320,7 @@
   }
 
   // ------------------------------------------------------------------ map
-  let map, subLayer, baseLayers = {}, overlayLayers = {}, addrMarker, wpLayer;
+  let map, subLayer, labelLayer, baseLayers = {}, overlayLayers = {}, addrMarker, wpLayer;
 
   const BASEMAPS = {
     map: { label: 'Map', make: () => [L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
@@ -359,6 +360,23 @@
       },
     }).addTo(map);
     map.fitBounds(subLayer.getBounds(), { padding: [10, 10] });
+    map.createPane('sublabels'); map.getPane('sublabels').style.zIndex = 460; map.getPane('sublabels').style.pointerEvents = 'none';
+    labelLayer = L.layerGroup();
+    for (const f of S.feats) {
+      const p = f.properties;
+      if (p.rep_lat == null) continue;
+      L.marker([p.rep_lat, p.rep_lon], { pane: 'sublabels', interactive: false, keyboard: false,
+        icon: L.divIcon({ className: 'sub-label', html: `<span>${esc(p.name)}</span>`, iconSize: null }) }).addTo(labelLayer);
+    }
+    const syncLabels = () => {
+      const show = map.getZoom() >= 12;
+      if (show && !map.hasLayer(labelLayer)) labelLayer.addTo(map);
+      if (!show && map.hasLayer(labelLayer)) map.removeLayer(labelLayer);
+      map.getContainer().classList.toggle('sat', S.profile.basemap !== 'map');
+    };
+    let lastZin = map.getZoom() >= 12;
+    map.on('zoomend', () => { syncLabels(); const z = map.getZoom() >= 12; if (z !== lastZin) { lastZin = z; syncOverlays(); } });
+    syncLabels(); S.syncLabels = syncLabels;
     wpLayer = L.layerGroup().addTo(map);
     map.on('click', (e) => {
       if (S.picking) finishPick(e.latlng);
@@ -372,11 +390,21 @@
     const r = S.res.get(f.properties.sal_code);
     const sel = S.selected === f.properties.sal_code;
     const sat = S.profile.basemap !== 'map';
+    const outlineOnly = S.profile.fillMode === 'outline';
     const b = binOf(r?.rank);
-    if (b < 0) {
-      return { color: sat ? '#fff' : '#b9b5aa', weight: sel ? 3 : 0.6, fillColor: '#9a968c', fillOpacity: sat ? 0.15 : 0.35, dashArray: '3 3' };
+    const col = b < 0 ? '#8f8b80' : BIN_COLORS[b];
+    if (outlineOnly) {
+      // coloured boundary lines only, so streets and houses stay visible underneath
+      return { color: sel ? (sat ? '#fff200' : '#111') : (b < 0 ? (sat ? '#d8d4ca' : '#8f8b80') : (sat && b >= 3 ? '#e8f3dc' : col)),
+        weight: sel ? 4 : (b >= 0 && b <= 1 ? 3 : 2), opacity: 1, fillOpacity: sel ? 0.08 : 0, fillColor: '#fff',
+        dashArray: b < 0 ? '4 4' : null };
     }
-    return { color: sel ? '#111' : (sat ? '#ffffff' : '#ffffff'), weight: sel ? 3 : 0.7, fillColor: BIN_COLORS[b], fillOpacity: sat ? 0.42 : 0.72 };
+    const edge = sat ? '#ffffff' : '#3e4a3f';
+    if (b < 0) {
+      return { color: sel ? '#111' : edge, weight: sel ? 3.5 : 1.2, opacity: sat ? 0.9 : 0.55, fillColor: '#9a968c', fillOpacity: sat ? 0.12 : 0.3, dashArray: '3 3' };
+    }
+    return { color: sel ? (sat ? '#fff200' : '#111') : edge, weight: sel ? 3.5 : 1.2, opacity: sat ? 0.95 : 0.6,
+      fillColor: col, fillOpacity: sat ? 0.38 : 0.68 };
   }
   function tipFor(f) {
     const p = f.properties, r = S.res.get(p.sal_code);
@@ -392,14 +420,19 @@
     baseLayers[id].forEach((l) => l.addTo(map).bringToBack());
     S.profile.basemap = id; saveProfile();
     if (subLayer) restyle();
+    if (S.syncLabels) S.syncLabels();
     renderMapControls();
   }
 
   function renderMapControls() {
     $('#basemap-seg').innerHTML = Object.entries(BASEMAPS).map(([id, b]) =>
       `<button type="button" data-bm="${id}" aria-pressed="${S.profile.basemap === id}">${b.label}</button>`).join('');
+    $('#fill-seg').innerHTML = [['fill', 'Shaded'], ['outline', 'Outlines']].map(([id, l]) =>
+      `<button type="button" data-fill="${id}" aria-pressed="${S.profile.fillMode === id}">${l}</button>`).join('');
     $('#layer-chips').innerHTML = [['forsale', 'For sale'], ['stations', 'Train stations'], ['schools', 'Schools']].filter(([id]) => id !== 'forsale' || S.listings).map(([id, l]) =>
       `<button type="button" class="chip" data-layer="${id}" aria-pressed="${!!S.profile.layers[id]}">${l}</button>`).join('');
+    const lb = $('#layers-btn');
+    if (lb) lb.setAttribute('aria-expanded', String($('#map-controls').classList.contains('open')));
     $('#legend').innerHTML = `Match to your priorities<div class="legend-bar">${BIN_COLORS.map((c, i) =>
       `<span class="sw" style="background:${c}" title="${BIN_LABELS[i]}"></span>`).join('')}<span class="sw" style="background:#cfcbc2" title="Removed by a dealbreaker"></span></div>
       <div class="legend-bar" style="justify-content:space-between"><span>Best</span><span>Removed</span></div>`;
@@ -410,12 +443,13 @@
     overlayLayers = {};
     if (S.profile.layers.stations && S.stations) {
       const g = L.layerGroup();
-      for (const s of S.stations.stations || []) {
+      const zin = map.getZoom() >= 12;
+      if (zin) for (const s of S.stations.stations || []) {
         L.circleMarker([s.lat, s.lon], { radius: 4, color: '#1d1f1c', weight: 1.5, fillColor: '#fff', fillOpacity: 1 })
           .bindTooltip(esc(s.name)).addTo(g);
       }
       for (const s of S.stations.new || []) {
-        L.circleMarker([s.lat, s.lon], { radius: 7, color: '#fff', weight: 2, fillColor: s.status === 'planned' ? '#b26b00' : '#1f5a2b', fillOpacity: 1 })
+        L.circleMarker([s.lat, s.lon], { radius: zin ? 7 : 4.5, color: '#fff', weight: zin ? 2 : 1.2, fillColor: s.status === 'planned' ? '#b26b00' : '#1f5a2b', fillOpacity: 1 })
           .bindTooltip(`<b>${esc(s.name)}</b><br>${esc(s.project)} · ${s.status === 'planned' ? 'planned' : `opened ${esc(s.date)}`}`).addTo(g);
       }
       overlayLayers.stations = g.addTo(map);
@@ -670,11 +704,22 @@
     const rows = (S.showExcluded ? S.excluded : S.ranked).filter((f) => !q || f.properties.name.toLowerCase().includes(q));
     const limit = q ? 400 : 60;
     body.innerHTML = `${tabs}
-      <p class="summary">${S.ranked.length} suburbs match your settings${S.excluded.length ? `, ${S.excluded.length} removed by dealbreakers` : ''}.</p>
+      <p class="summary">${S.ranked.length} suburbs match your settings${S.excluded.length ? `, ${S.excluded.length} removed by dealbreakers (${removedBreakdown()})` : ''}.</p>
       <input class="filter-input" id="filter" type="search" placeholder="Filter by suburb name" value="${esc(S.filter)}" aria-label="Filter suburbs">
       <ul class="list">${rows.slice(0, limit).map(rowHTML).join('')}</ul>
       ${rows.length > limit ? `<p class="hint" style="margin-top:8px">Showing the first ${limit}. Type a name to find others.</p>` : ''}
       <p style="margin-top:12px"><button class="btn small" id="toggle-excl">${S.showExcluded ? 'Show ranked suburbs' : `Show removed suburbs (${S.excluded.length})`}</button></p>`;
+  }
+
+  function removedBreakdown() {
+    const n = {};
+    for (const f of S.excluded) {
+      const p = f.properties;
+      const d = DEALBREAKERS.find((x) => S.profile.deal[x.id] && x.test(p, S.profile));
+      const k = d ? d.label.toLowerCase() : 'no data';
+      n[k] = (n[k] || 0) + 1;
+    }
+    return Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${v} ${k}`).join(', ');
   }
 
   function rowHTML(f) {
@@ -706,7 +751,7 @@
     }
     if (r.coverage < 0.85) flags.push(`<div class="flag warn">Some factors have no data yet, so this score uses ${Math.round(r.coverage * 100)}% of your weighting.</div>`);
     const facts = [
-      [p.median_house_price != null ? F.money(p.median_house_price) : 'Not connected', p.median_house_price != null ? `Median house price${p.house_sales_12m ? ` (${p.house_sales_12m} sales)` : ''}` : 'House prices'],
+      [p.median_house_price != null ? F.money(p.median_house_price) : '__reiwa__', p.median_house_price != null ? `Median house price${p.house_sales_12m ? ` (${p.house_sales_12m} sales)` : ''}` : 'Median price on REIWA'],
       [F.m2(p.est_block_m2), 'Estimated typical block'],
       ...c.map((x, i) => [`${Math.round(x.peak)} min`, `Drive to W${i + 1} at peak (${Math.round(x.offpeak)} min off-peak)`]),
       [F.dist(p.dist_station_m), 'Nearest train station'],
@@ -721,7 +766,23 @@
       <div class="detail-head"><div><h2>${esc(p.name)}</h2><div class="meta">${esc(p.lga)}${p.postcode ? ' · ' + esc(p.postcode) : ''}${p.population ? ` · ${F.num(p.population)} residents` : ''}</div></div>
         <div class="big-score" style="color:${r.rank ? BIN_COLORS[Math.min(binOf(r.rank), 1)] : '#8b9088'}">${r.score == null ? '–' : Math.round(r.score)}<small>${r.rank ? `Rank ${r.rank} of ${S.ranked.length}` : 'Not ranked'}</small></div></div>
       ${flags.join('')}
-      <div class="facts">${facts.map(([v, l]) => `<div class="fact"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('')}</div>
+      ${(() => {
+        if (!r.score) return '';
+        const items = [];
+        for (const m of METRICS) {
+          const key = `${m.cat}:${m.id}`;
+          if (r.mres[key] == null || !(prof.weights[m.cat] > 0) || items.some((x) => x.m.id === m.id)) continue;
+          items.push({ m, s: r.mres[key] });
+        }
+        const good = items.filter((x) => x.s >= 0.85).sort((a, b) => b.s * prof.weights[b.m.cat] - a.s * prof.weights[a.m.cat]).slice(0, 4);
+        const bad = items.filter((x) => x.s <= 0.2).sort((a, b) => a.s / prof.weights[a.m.cat] - b.s / prof.weights[b.m.cat]).slice(0, 4);
+        const li = (x, good) => `<li><b>${esc(x.m.label)}:</b> ${esc(F[x.m.fmt](p[x.m.id]))} <span class="na">(${good ? 'better than' : 'worse than'} ${good ? Math.round(x.s * 100) : Math.round((1 - x.s) * 100)}% of suburbs)</span></li>`;
+        return `<div class="sw-grid">${good.length ? `<div class="sw good"><h3>Strengths</h3><ul>${good.map((x) => li(x, true)).join('')}</ul></div>` : ''}
+          ${bad.length ? `<div class="sw bad"><h3>Watch-outs</h3><ul>${bad.map((x) => li(x, false)).join('')}</ul></div>` : ''}</div>`;
+      })()}
+      <div class="facts">${facts.map(([v, l]) => v === '__reiwa__'
+        ? `<a class="fact" href="https://reiwa.com.au/suburb/${p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}/" target="_blank" rel="noopener"><b>Check price ↗</b><span>${esc(l)}</span></a>`
+        : `<div class="fact"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('')}</div>
       <h3>Score by factor</h3>
       ${CATS.map((cat) => {
         const v = r.cats[cat.id], w = prof.weights[cat.id] || 0;
@@ -845,7 +906,7 @@
   let sheetState = 'peek';
   function sheetY(state) {
     const h = $('#results').getBoundingClientRect().height;
-    return state === 'full' ? 0 : state === 'half' ? h * 0.48 : h - 150;
+    return state === 'full' ? 0 : state === 'half' ? h * 0.48 : h - 215;
   }
   function setSheet(state) {
     if (!isPhone()) return;
@@ -889,7 +950,9 @@
     $('.close-settings').onclick = closeSettingsOnPhone;
     $('#map-controls').addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
+      if (b.id === 'layers-btn') { $('#map-controls').classList.toggle('open'); b.setAttribute('aria-expanded', String($('#map-controls').classList.contains('open'))); return; }
       if (b.dataset.bm) setBasemap(b.dataset.bm);
+      if (b.dataset.fill) { S.profile.fillMode = b.dataset.fill; saveProfile(); restyle(); renderMapControls(); }
       if (b.dataset.layer) { S.profile.layers[b.dataset.layer] = !S.profile.layers[b.dataset.layer]; saveProfile(); renderMapControls(); syncOverlays(); }
     });
     const rb = $('#results-body');

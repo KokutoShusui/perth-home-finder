@@ -219,3 +219,30 @@ textarea.profile-io { width: 100%; min-height: 70px; font-size: 12px; border: 1p
 .home.compact img, .home.compact .noimg { width: 84px; height: 64px; }
 .leaflet-popup-content .home { border: 0; padding: 0; }
 .leaflet-popup-content { margin: 10px 12px; }
+
+/* suburb name labels (shown from zoom 12) */
+.sub-label { pointer-events: none; }
+.sub-label span { display: inline-block; transform: translate(-50%, -50%); white-space: nowrap; font-size: 12px; font-weight: 650;
+  color: #1d1f1c; letter-spacing: .01em;
+  text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff, 0 0 1px #fff; }
+.sat .sub-label span { color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 2px #000, 0 0 1px #000; }
+
+/* strengths and watch-outs */
+.sw-grid { display: grid; grid-template-columns: 1fr; gap: 8px; margin: 8px 0 4px; }
+.sw { border-radius: 8px; padding: 8px 10px 4px; }
+.sw.good { background: var(--accent-2); }
+.sw.bad { background: var(--warn-bg); }
+.sw h3 { margin: 0 0 4px; font-size: 13px; }
+.sw ul { margin: 0; padding: 0 0 4px 16px; font-size: 12.5px; line-height: 1.45; }
+.sw b { font-weight: 600; }
+a.fact { text-decoration: none; color: inherit; border: 1px dashed var(--accent); }
+a.fact b { color: var(--accent); }
+#layers-btn { display: none; }
+@media (max-width: 760px) {
+  #layers-btn { display: inline-flex; }
+  #map-controls { flex-direction: column; align-items: flex-start; right: auto; }
+  #map-controls > .seg, #map-controls > .chips { display: none; }
+  #map-controls.open > .seg, #map-controls.open > .chips { display: inline-flex; }
+  #results { transform: translateY(calc(92dvh - 215px)); }
+  #legend { bottom: 226px; }
+}
