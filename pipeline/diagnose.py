@@ -1,36 +1,29 @@
-"""One-off probes run in GitHub Actions (the workspace can't reach these hosts)."""
-import csv, io, sys
-import requests
+"""One-off probes run in GitHub Actions."""
+import json, requests
 H = {"User-Agent": "perth-home-finder data pipeline (github.com/KokutoShusui/perth-home-finder)"}
-
-def probe(url, n=1500):
-    try:
-        r = requests.get(url, headers=H, timeout=90)
-        print(f"\n=== {url}\nstatus {r.status_code} type {r.headers.get('content-type')} bytes {len(r.content)}")
-        return r
-    except Exception as e:
-        print(f"\n=== {url}\nERROR {e}"); return None
-
-r = probe("https://www.acecqa.gov.au/sites/default/files/national-registers/services/Education-services-wa-export.csv")
-if r is not None and r.ok:
-    txt = r.content.decode("utf-8-sig", "replace")
-    rows = list(csv.reader(io.StringIO(txt)))
-    print("columns:", rows[0]); print("rows:", len(rows) - 1)
-    for row in rows[1:4]: print(row)
-    hdr = rows[0]
-    for col in hdr:
-        if "type" in col.lower() or "rating" in col.lower():
-            vals = {}
-            for row in rows[1:]:
-                if len(row) == len(hdr): vals[row[hdr.index(col)]] = vals.get(row[hdr.index(col)], 0) + 1
-            print(col, sorted(vals.items(), key=lambda x: -x[1])[:12])
-
-r = probe("https://compareprivateschools.com.au/llms-full.txt")
-if r is not None and r.ok:
-    t = r.text
-    print(t[:2500])
-    i = t.find("Christ Church Grammar")
-    print("--- CCGS context:\n", t[max(0, i - 300): i + 1200])
-    i = t.find("Iona Presentation")
-    print("--- Iona context:\n", t[max(0, i - 300): i + 800])
-    print("count WA mentions:", t.count(", WA") + t.count("| WA"))
+r = requests.get("https://portal-mainroads.opendata.arcgis.com/data.json", headers=H, timeout=120)
+print("data.json", r.status_code, len(r.content))
+ds = r.json().get("dataset", [])
+for d in ds:
+    t = d.get("title", "")
+    if "hierarch" in t.lower() or "road network" in t.lower():
+        print("\n##", t, d.get("identifier"))
+        for x in d.get("distribution", []):
+            print("  ", x.get("format") or x.get("mediaType"), x.get("accessURL") or x.get("downloadURL"))
+        for x in d.get("distribution", []):
+            u = x.get("accessURL") or ""
+            if "FeatureServer" in u or "MapServer" in u:
+                base = u.split("?")[0].rstrip("/")
+                try:
+                    info = requests.get(base, params={"f": "json"}, headers=H, timeout=60).json()
+                    print("   layer:", info.get("name"), "geom", info.get("geometryType"), "maxRec", info.get("maxRecordCount"))
+                    print("   fields:", [f["name"] for f in info.get("fields", [])])
+                    q = requests.get(base + "/query", params={"where": "1=1", "returnDistinctValues": "true", "outFields": "*", "returnGeometry": "false", "f": "json", "resultRecordCount": 2}, headers=H, timeout=60).json()
+                    print("   sample:", json.dumps(q.get("features", [])[:2])[:800])
+                    for fld in [f["name"] for f in info.get("fields", []) if "HIER" in f["name"].upper()]:
+                        q = requests.get(base + "/query", params={"where": "1=1", "returnDistinctValues": "true", "outFields": fld, "returnGeometry": "false", "f": "json"}, headers=H, timeout=60).json()
+                        print("   distinct", fld, [f["attributes"][fld] for f in q.get("features", [])])
+                    q = requests.get(base + "/query", params={"where": "1=1", "geometry": "115.55,-32.60,116.45,-31.40", "geometryType": "esriGeometryEnvelope", "inSR": 4326, "spatialRel": "esriSpatialRelIntersects", "returnCountOnly": "true", "f": "json"}, headers=H, timeout=60).json()
+                    print("   count in Perth bbox:", q)
+                except Exception as e:
+                    print("   ERR", e)
