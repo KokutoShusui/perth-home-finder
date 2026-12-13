@@ -318,6 +318,7 @@ def schools():
         "icsea": pd.to_numeric(df[_col(df, "icsea", exclude=("percent",))], errors="coerce"),
         "enrolments": pd.to_numeric(df[_col(df, "total", "enrol")], errors="coerce"),
         "years": df[_col(df, "year", "range")] if _col(df, "year", "range") else "",
+        "url": df[_col(df, "url") or _col(df, "website")] if (_col(df, "url") or _col(df, "website")) else "",
         "lat": pd.to_numeric(df[_col(df, "latitude")], errors="coerce"),
         "lon": pd.to_numeric(df[_col(df, "longitude")], errors="coerce"),
     }).dropna(subset=["lat", "lon"])

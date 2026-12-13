@@ -227,7 +227,7 @@ def main():
             specs[f"{sect.lower()}_schools_5km"] = (f"n_{sect}_5km", "mean")
             specs[f"best_{sect.lower()}_icsea_5km"] = (f"best_{sect}_5km", "mean")
         del tree_all
-        cols = ["id", "name", "suburb", "sector", "type", "icsea", "enrolments", "years", "lat", "lon"]
+        cols = ["id", "name", "suburb", "sector", "type", "icsea", "enrolments", "years", "url", "lat", "lon"]
         recs = sch[cols].replace({np.nan: None}).to_dict("records")
         json.dump({"as_of": sch.attrs.get("year", ""), "schools": recs},
                   open(os.path.join(args.out, "schools.json"), "w"), separators=(",", ":"))

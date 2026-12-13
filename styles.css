@@ -289,3 +289,4 @@ a.fact b { color: var(--accent); }
   .print-only { display: block; }
   .fact, .flag, .tbl tr.hot td, .tbl tr.warm td, .bar i { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+.tbl.schools td:nth-child(2) { min-width: 140px; } .tbl.schools a { color: var(--accent); }

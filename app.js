@@ -492,7 +492,8 @@
         const sec = (s.sector || '').toLowerCase();
         if (!S.profile.sectors[sec]) continue;
         L.circleMarker([s.lat, s.lon], { radius: 5, color: '#fff', weight: 1.2, fillColor: col[s.sector] || '#555', fillOpacity: 0.95 })
-          .bindTooltip(`<b>${esc(s.name)}</b><br>${esc(s.sector)} ${esc((s.type || '').toLowerCase())} · ICSEA ${s.icsea ?? 'n/a'}${s.enrolments ? ` · ${s.enrolments} students` : ''}`).addTo(g);
+          .bindTooltip(`<b>${esc(s.name)}</b><br>${esc(s.sector)} ${esc((s.type || '').toLowerCase())} · ICSEA ${s.icsea ?? 'n/a'}`)
+          .bindPopup(() => `<b>${esc(s.name)}</b><br>${esc(s.sector)} ${esc((s.type || '').toLowerCase())}${s.years ? ` · ${esc(s.years)}` : ''}<br>ICSEA ${s.icsea ?? 'n/a'}${s.enrolments ? ` · ${s.enrolments} students` : ''}<br><span style="font-size:12.5px">${schoolLinks(s)}</span>`).addTo(g);
       }
       overlayLayers.schools = g.addTo(map);
     }
@@ -790,6 +791,34 @@
         </tbody></table></div>`;
   }
 
+  function schoolLinks(sc) {
+    const site = sc.url ? (String(sc.url).startsWith('http') ? sc.url : `https://${sc.url}`) : null;
+    const links = [[`https://www.myschool.edu.au/school/${encodeURIComponent(sc.id)}`, 'NAPLAN and finances (My School)']];
+    if (site) links.push([site, 'School website (fees, results)']);
+    if (sc.sector === 'Public') links.push([`https://www.google.com/search?q=${encodeURIComponent(`${sc.name} local intake area`)}`, 'Find its intake area']);
+    return links.map(([u, l]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(l)}</a>`).join(' · ');
+  }
+  function schoolsNear(lat, lon) {
+    const sch = S.schools.map((x) => ({ ...x, d: distM([lat, lon], [x.lat, x.lon]) }));
+    const lvl = (x, re) => re.test((x.type || '').toLowerCase());
+    return {
+      pubPrimary: sch.filter((x) => x.sector === 'Public' && lvl(x, /primary|combined/)).sort((a, b) => a.d - b.d).slice(0, 2),
+      pubSecondary: sch.filter((x) => x.sector === 'Public' && lvl(x, /secondary|combined/)).sort((a, b) => a.d - b.d).slice(0, 2),
+      catholic: sch.filter((x) => x.sector === 'Catholic' && x.d <= 5000).sort((a, b) => (b.icsea || 0) - (a.icsea || 0)),
+      independent: sch.filter((x) => x.sector === 'Independent' && x.d <= 5000).sort((a, b) => (b.icsea || 0) - (a.icsea || 0)),
+    };
+  }
+  function schoolsTableHTML(s, showAll) {
+    const row = (lbl, x) => x ? `<tr><td>${lbl}</td><td><b>${esc(x.name)}</b><br><span class="na">${schoolLinks(x)}</span></td><td>${F.dist(x.d)}</td><td>${x.icsea ?? '—'}</td></tr>` : '';
+    const pr = S.profile.sectors;
+    return `<table class="tbl schools"><thead><tr><th></th><th>School</th><th>Distance</th><th>ICSEA</th></tr></thead><tbody>
+      ${pr.public || showAll ? row('Nearest public primary', s.pubPrimary[0]) + row('Next public primary', s.pubPrimary[1]) + row('Nearest public high', s.pubSecondary[0]) + row('Next public high', s.pubSecondary[1]) : ''}
+      ${pr.catholic || showAll ? s.catholic.slice(0, 2).map((x, i) => row(i ? 'Catholic within 5 km' : 'Top Catholic within 5 km', x)).join('') : ''}
+      ${pr.independent || showAll ? s.independent.slice(0, 3).map((x, i) => row(i ? 'Independent within 5 km' : 'Top independent within 5 km', x)).join('') : ''}
+    </tbody></table>
+    <p class="hint">ICSEA measures students' socio-educational advantage (average 1,000). NAPLAN results and finances are on each school's My School page. WA doesn't publish public school intake zones as open data, and the nearest school isn't always the intake school, so check each school's intake area before you buy.</p>`;
+  }
+
   function removedBreakdown() {
     const n = {};
     for (const f of S.excluded) {
@@ -881,6 +910,7 @@
             <span class="val">${v == null ? '–' : Math.round(v)}</span></button>
           <div class="metrics" hidden><p class="hint" style="margin-bottom:6px">${esc(cat.note)} Numbers on the right: better than this % of Perth suburbs.</p>${rows}</div></div>`;
       }).join('')}
+      ${p.rep_lat != null && S.schools.length ? `<h3 style="margin-top:16px">Schools near the centre of ${esc(p.name)}</h3>${schoolsTableHTML(schoolsNear(p.rep_lat, p.rep_lon))}` : ''}
       ${(() => {
         const here = S.homes.filter((l) => l.sal === code);
         const links = deepLinks(p, prof.budgetMax);
@@ -1160,15 +1190,7 @@ out geom tags;`;
       a.hazards[k] = h ? (h.features || []).length > 0 : null;
     }
     a.routes = raw.routes || [];
-    // schools from the ACARA list
-    const sch = S.schools.map((s) => ({ ...s, d: distM(pt, [s.lat, s.lon]) }));
-    const lvl = (s, re) => re.test((s.type || '').toLowerCase());
-    a.schools = {
-      pubPrimary: sch.filter((s) => s.sector === 'Public' && lvl(s, /primary|combined/)).sort((x, y) => x.d - y.d).slice(0, 2),
-      pubSecondary: sch.filter((s) => s.sector === 'Public' && lvl(s, /secondary|combined/)).sort((x, y) => x.d - y.d).slice(0, 2),
-      catholic: sch.filter((s) => s.sector === 'Catholic' && s.d <= 5000).sort((x, y) => (y.icsea || 0) - (x.icsea || 0)),
-      independent: sch.filter((s) => s.sector === 'Independent' && s.d <= 5000).sort((x, y) => (y.icsea || 0) - (x.icsea || 0)),
-    };
+    a.schools = schoolsNear(raw.lat, raw.lon);
     return a;
   }
 
@@ -1292,13 +1314,7 @@ out geom tags;`;
       <table class="tbl"><tbody>${noiseRows}</tbody></table>
       <p class="hint">Distances are to the nearest edge of each road, rail line or area. Coloured lines on the map show the closest ones.</p>
       <h3 style="margin-top:14px">Schools</h3>
-      <table class="tbl"><thead><tr><th></th><th>School</th><th>Distance</th><th>ICSEA</th></tr></thead><tbody>
-        ${schRow('Nearest public primary', s.pubPrimary[0])}${schRow('Next public primary', s.pubPrimary[1])}
-        ${schRow('Nearest public high', s.pubSecondary[0])}${schRow('Next public high', s.pubSecondary[1])}
-        ${S.profile.sectors.catholic ? schRow('Top Catholic within 5 km', s.catholic[0]) : ''}
-        ${S.profile.sectors.independent ? schRow('Top independent within 5 km', s.independent[0]) : ''}
-      </tbody></table>
-      <p class="hint">Nearest isn’t always the intake school. Check the Department of Education’s local intake area for each public school.</p>
+      ${schoolsTableHTML(s)}
       <h3 style="margin-top:14px">Daily needs</h3>
       <table class="tbl"><tbody>${needs}</tbody></table>
       <h3 style="margin-top:14px">Score by factor</h3>
