@@ -1,68 +1,84 @@
-"""Address-level checks for one property (run in Actions)."""
-import json, math, requests
-H = {"User-Agent": "perth-home-finder (github.com/KokutoShusui/perth-home-finder)"}
-ADDR = "8 Bantry Court, Kallaroo WA 6025"
-E = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates"
-c = requests.get(E, params={"singleLine": ADDR, "f": "json", "outSR": 4326, "maxLocations": 1, "outFields": "Addr_type"}, timeout=30).json()["candidates"][0]
-lat, lon = c["location"]["y"], c["location"]["x"]
-print("GEOCODE", c["address"], lat, lon, c["attributes"])
-S = "https://public-services.slip.wa.gov.au/public/rest/services/SLIP_Public_Services"
-def pt(url, geom=False, dist=0):
-    p = {"geometry": f"{lon},{lat}", "geometryType": "esriGeometryPoint", "inSR": 4326, "spatialRel": "esriSpatialRelIntersects",
-         "outFields": "*", "returnGeometry": "true" if geom else "false", "outSR": 4326, "f": "json"}
-    if dist: p.update(distance=dist, units="esriSRUnit_Meter")
+"""One-off probe: school intake areas and achievement data for 8 Bantry Court, Kallaroo."""
+import io
+import json
+import re
+
+import requests
+
+UA = {"User-Agent": "Mozilla/5.0 (perth-home-finder diagnostics)"}
+
+
+def get(url, **kw):
     try:
-        j = requests.get(url + "/query", params=p, headers=H, timeout=60).json()
-        return j.get("features", [])
-    except Exception as e:
-        return f"ERR {e}"
-for name, url, d in [("BUSHFIRE at point", f"{S}/Bush_Fire_Prone_Areas/MapServer/23", 0), ("BUSHFIRE within 100m", f"{S}/Bush_Fire_Prone_Areas/MapServer/23", 100),
-                     ("FLOOD", f"{S}/Water/MapServer/23", 0), ("AIRCRAFT NOISE", f"{S}/Property_and_Planning/MapServer/77", 0)]:
-    f = pt(url, dist=d); print(name, "->", len(f) if isinstance(f, list) else f, (json.dumps(f[0]["attributes"])[:300] if isinstance(f, list) and f else ""))
-z = pt(f"{S}/Property_and_Planning/MapServer/112"); print("ZONING ->", json.dumps([x["attributes"] for x in z])[:800] if isinstance(z, list) else z)
-lot = pt(f"{S}/Property_and_Planning/MapServer/2", geom=True)
-if isinstance(lot, list) and lot:
-    ring = lot[0]["geometry"]["rings"][0]
-    # area via equirectangular projection
-    k = 111320 * math.cos(math.radians(lat))
-    xy = [((x - lon) * k, (y - lat) * 110574) for x, y in ring]
-    a = abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(xy, xy[1:] + xy[:1]))) / 2
-    edges = [math.dist(p, q) for p, q in zip(xy, xy[1:] + xy[:1])]
-    print("LOT area m2", round(a), "edges m", [round(e, 1) for e in edges], "attrs", json.dumps(lot[0]["attributes"])[:300])
-# Overpass: main roads, station, beach, parks, shops nearby
-q = f"""[out:json][timeout:120];
-(way["highway"~"^(motorway|trunk|primary|secondary|tertiary)$"](around:1500,{lat},{lon});
- node["railway"="station"](around:6000,{lat},{lon});
- way["natural"="beach"](around:3000,{lat},{lon});
- way["leisure"~"park|playground"](around:600,{lat},{lon});
- node["shop"~"supermarket"](around:3000,{lat},{lon});
- way["shop"="mall"](around:5000,{lat},{lon});
- way["landuse"="commercial"](around:400,{lat},{lon});
-);out tags geom;"""
-for ov in ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]:
-    try:
-        els = requests.post(ov, data={"data": q}, headers=H, timeout=180).json()["elements"]; break
-    except Exception as e:
-        print("overpass err", e); els = []
-def dmin(el):
-    pts = el.get("geometry") or [{"lat": el.get("lat"), "lon": el.get("lon")}]
-    return min(math.dist(((p["lon"] - lon) * 111320 * math.cos(math.radians(lat)), (p["lat"] - lat) * 110574), (0, 0)) for p in pts if p.get("lat"))
-rows = []
-for el in els:
-    t = el.get("tags", {})
-    kind = t.get("highway") or ("station" if t.get("railway") else t.get("natural") or t.get("leisure") or t.get("shop") or t.get("landuse"))
-    rows.append((kind, t.get("name", ""), round(dmin(el))))
-best = {}
-for k, n, d in rows:
-    key = (k, n)
-    if key not in best or d < best[key]: best[key] = d
-for (k, n), d in sorted(best.items(), key=lambda x: x[1]):
-    if d < 3000 or k in ("station", "mall"): print("NEAR", k, "|", n, "|", d, "m")
-# drive times (OSRM, no traffic) to workplaces
-for nm, (la, lo) in {"Perth CBD": (-31.9535, 115.8580), "West Perth": (-31.9480, 115.8300), "Nedlands QEII": (-31.9670, 115.8160), "Whitfords station": None}.items():
-    if la is None: continue
-    try:
-        r = requests.get(f"https://router.project-osrm.org/route/v1/driving/{lon},{lat};{lo},{la}", params={"overview": "false"}, headers=H, timeout=30).json()["routes"][0]
-        print("DRIVE", nm, round(r["duration"] / 60), "min offpeak,", round(r["distance"] / 1000, 1), "km")
-    except Exception as e:
-        print("DRIVE err", nm, e)
+        r = requests.get(url, headers=UA, timeout=60, **kw)
+        print(f"\n=== {url} -> {r.status_code} {r.headers.get('content-type')} {len(r.content)} bytes")
+        return r
+    except Exception as e:  # noqa: BLE001
+        print(f"\n=== {url} -> ERROR {e}")
+        return None
+
+
+def html_text(h):
+    h = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", h)
+    h = re.sub(r"(?s)<[^>]+>", " ", h)
+    return re.sub(r"\s+", " ", h)
+
+
+def pdf_text(content):
+    import pdfplumber
+    with pdfplumber.open(io.BytesIO(content)) as pdf:
+        return "\n".join((p.extract_text() or "") for p in pdf.pages)
+
+
+# A. Primary intake pages
+for u in [
+    "https://springfieldps.wa.edu.au/join-us/intake-area/",
+    "http://springfieldps.wa.edu.au/join-us/intake-area/",
+    "https://www.mullaloohps.wa.edu.au/",
+]:
+    r = get(u, allow_redirects=True)
+    if r is not None and r.ok:
+        t = html_text(r.text)
+        i = t.find("following defines")
+        print(t[max(0, i - 200): i + 2500] if i >= 0 else t[:1500])
+
+# B. Gazette 2014 secondary LIAs
+r = get("https://www.legislation.wa.gov.au/legislation/prod/gazettestore.nsf/FileURL/gg2014_008.pdf/$FILE/Gg2014_008.pdf")
+if r is not None and r.ok:
+    t = pdf_text(r.content)
+    for name in ["BELRIDGE SECONDARY COLLEGE", "OCEAN REEF SENIOR HIGH SCHOOL", "DUNCRAIG SENIOR HIGH SCHOOL"]:
+        i = t.find(name)
+        print(f"\n----- {name} at {i}")
+        if i >= 0:
+            print(t[i: i + 3500])
+    for m in re.finditer(r"Kallaroo|Mullaloo Drive|Merrifield", t):
+        pass
+    print("\nKallaroo mentions:", [t[max(0, m.start() - 150): m.start() + 150].replace("\n", " ") for m in re.finditer("Kallaroo", t)][:12])
+
+# C. SCSA achievement-by-school page structure
+r = get("https://senior-secondary.scsa.wa.edu.au/certification/student-achievement-data-by-school")
+if r is not None and r.ok:
+    h = r.text
+    print("scripts:", re.findall(r'<script[^>]+src="([^"]+)"', h)[:30])
+    print("options:", re.findall(r"<option[^>]*value=\"([^\"]*)\"[^>]*>([^<]{0,60})", h)[:20], "... total", len(re.findall("<option", h)))
+    print("data-urls:", sorted(set(re.findall(r'["\'](https?://[^"\']+?\.(?:json|csv|xlsx|xls|pdf)[^"\']*)', h)))[:40])
+    for kw in ["Ocean Reef", "Belridge", "Duncraig", "median", "Median", "api", "ajax", "fetch("]:
+        i = h.find(kw)
+        if i >= 0:
+            print(f"[{kw}]", h[max(0, i - 300): i + 300].replace("\n", " "))
+
+# D. Street geometry around the house
+q = """[out:json][timeout:60];
+way["name"~"^(Mullaloo Drive|Bantry Court|Merrifield Place|Aristride Avenue|Whitfords Avenue|Northshore Drive|Kallaroo Place)$"](-31.81,115.72,-31.77,115.77);
+out geom;"""
+try:
+    r = requests.post("https://overpass-api.de/api/interpreter", data={"data": q}, headers=UA, timeout=90)
+    els = r.json()["elements"]
+    for e in els:
+        g = e.get("geometry", [])
+        lats = [p["lat"] for p in g]
+        lons = [p["lon"] for p in g]
+        print(e["tags"].get("name"), e["id"], f"lat {min(lats):.5f}..{max(lats):.5f} lon {min(lons):.5f}..{max(lons):.5f}",
+              [(round(p['lat'], 5), round(p['lon'], 5)) for p in g][:: max(1, len(g) // 6)])
+except Exception as e:  # noqa: BLE001
+    print("overpass error", e)
